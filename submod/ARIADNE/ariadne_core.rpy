@@ -208,6 +208,8 @@ init -20 python:
         if not t:
             return
         lines = ar_ctx["lines"]
+        if lines and lines[-1]["src"] == src and lines[-1]["text"] == t:
+            return  # 两条捕获路径同时生效时去重
         lines.append({"src": src, "text": t})
         if len(lines) > ar_ctx["capped"]:
             del lines[0:len(lines) - ar_ctx["capped"]]
@@ -245,16 +247,45 @@ init -20 python:
             pass
 
     def ar_install_hook():
+        ok = False
         try:
-            if not hasattr(config, "all_character_callbacks") or config.all_character_callbacks is None:
-                config.all_character_callbacks = []
-            if ar_line_hook not in config.all_character_callbacks:
-                config.all_character_callbacks.append(ar_line_hook)
-            ar_log(u"台词钩子已挂载")
-            return True
+            exists = hasattr(config, "all_character_callbacks")
+            ar_log(u"config.all_character_callbacks 存在=%r" % (exists,))
+            if exists and config.all_character_callbacks is not None:
+                if ar_line_hook not in config.all_character_callbacks:
+                    config.all_character_callbacks.append(ar_line_hook)
+                ok = True
+                ar_log(u"钩子已挂到 all_character_callbacks")
         except Exception as e:
-            ar_log(u"台词钩子挂载失败: %r" % (e,))
-            return False
+            ar_log(u"all_character_callbacks 挂载失败: %r" % (e,))
+
+        # 保险：直接包 renpy.say。say 语句最终也会走这里，
+        # 老 Ren'Py 上 all_character_callbacks 可能对已创建的角色不生效。
+        try:
+            if not getattr(store, "_ar_say_patched", False):
+                _ar_orig_say = renpy.say
+
+                def _ar_say_wrapper(who, what=u"", *args, **kwargs):
+                    try:
+                        if (who is not None) and (not ar_ctx.get("ai_speaking")):
+                            try:
+                                is_m = (who is store.m)
+                            except Exception:
+                                is_m = False
+                            if is_m and what:
+                                ar_push("monika", what)
+                    except Exception:
+                        pass
+                    return _ar_orig_say(who, what, *args, **kwargs)
+
+                renpy.say = _ar_say_wrapper
+                store._ar_say_patched = True
+                ok = True
+                ar_log(u"钩子已挂到 renpy.say")
+        except Exception as e:
+            ar_log(u"包装 renpy.say 失败: %r" % (e,))
+
+        return ok
 
     # --------------------------------------------------------- 系统提示词
     AR_TONE_NOTE = {
