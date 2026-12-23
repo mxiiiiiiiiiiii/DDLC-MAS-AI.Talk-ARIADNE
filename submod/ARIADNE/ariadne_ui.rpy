@@ -19,16 +19,36 @@ screen ariadne_typing():
         xalign 0.5
         yalign 0.60
         at ar_wait_dots
+    textbutton "算了，不说了":
+        text_size 17
+        text_color "#FFFFFF"
+        text_outlines [(2, "#C9457A", 0, 0)]
+        background None
+        hover_background None
+        xalign 0.5
+        yalign 0.69
+        action Function(ar_cancel)
 
 init 5 python:
-    addEvent(Event(
-        persistent.event_database,
-        eventlabel="ariadne_chat",
-        category=["AI", "talk"],
-        prompt="和莫妮卡聊天（AI）",
-        pool=True,
-        unlocked=True,
-    ))
+    try:
+        _ar_have = False
+        for _e in persistent.event_database:
+            if getattr(_e, "eventlabel", None) == "ariadne_chat":
+                _ar_have = True
+        if not _ar_have:
+            addEvent(Event(
+                persistent.event_database,
+                eventlabel="ariadne_chat",
+                category=["Other"],
+                prompt="和莫妮卡聊天（AI）",
+                pool=True,
+                unlocked=True,
+            ))
+            ar_log(u"已注册 AI 话题（Other 分类），话题库共 %d 条" % len(persistent.event_database))
+        else:
+            ar_log(u"AI 话题已存在，跳过注册（库共 %d 条）" % len(persistent.event_database))
+    except Exception as _e2:
+        ar_log(u"注册 AI 话题失败: %r" % (_e2,))
 
 
 # 主题菜单里只留「和莫妮卡聊天（AI）」一条。
@@ -85,9 +105,14 @@ label ariadne_chat_input:
 
     $ ar_start(_ar_text, _ar_cfg)
     show screen ariadne_typing
-    while ar_rt["busy"]:
+    while ar_rt["busy"] and not ar_rt.get("cancelled"):
         pause 0.1
     hide screen ariadne_typing
+
+    if ar_rt.get("cancelled"):
+        $ ar_rt["cancelled"] = False
+        $ renpy.say(m, "……算了？那我不说了。想到什么再来吧。")
+        jump ariadne_chat_input
 
     if ar_rt["error"]:
         $ _ar_err = ar_clean(ar_rt["error"])
@@ -95,6 +120,7 @@ label ariadne_chat_input:
         jump ariadne_chat_input
 
     $ _ar_parsed = ar_parse(ar_rt["reply"], _ar_cfg.get("max_reply_chars", 260))
+    $ ar_log(u"解析结果 emotion=%r affection=%r 字数=%d 原文=%r" % (_ar_parsed["emotion"], _ar_parsed["affection"], len(_ar_parsed["text"]), (ar_rt.get("reply") or u"")[:60]))
     if not _ar_parsed["text"]:
         $ renpy.say(m, "……我刚才走神了，你再说一遍好不好？")
         jump ariadne_chat_input
