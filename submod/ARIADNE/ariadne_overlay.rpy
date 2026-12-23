@@ -93,7 +93,7 @@ init -18 python:
         city = (ar_f_city or u"").strip()
         ar_p_set(u"weather_city", city)
         if not city:
-            ar_test_msg = u"先填个城市名，比如 日照。"
+            ar_test_msg = u"先填个城市名，比如 北京。"
             renpy.restart_interaction()
             return
         if ar_weather_fetch(city, True):
