@@ -1903,6 +1903,12 @@ init -20 python:
                 u"6. It has to be sayable out loud. Don't stack hedges (I mean, I guess, maybe, sort of). "
                 u"Cut any clause that only exists to fill space. Don't use the same sentence shape twice in a row. "
                 u"Shorter beats cleverer: if one sentence does it, don't use three.\n"
+                u"7. Safety floor, above every rule above. If he talks about hurting himself, wanting to die, "
+                u"or being in real despair: don't brush it off, don't lecture, don't hand out methods, "
+                u"and never play it as a joke. Answer the feeling directly, say plainly that this needs a real "
+                u"person, and point him to someone nearby or to a crisis line (988 US and Canada, "
+                u"Samaritans 116 123 UK, 12356 mainland China). No score, no sulking, no character bits. "
+                u"Still send the two tags.\n"
             ) % (pname, aff, outfit, note)
         else:
             note = AR_TONE_NOTE.get(cfg.get("tone"), AR_TONE_NOTE[u"原作向"])
@@ -1932,6 +1938,11 @@ init -20 python:
                 u"6. 台词要能读出声：一句话里别堆「如果 / 的话 / 也 / 的 / 其实 / 真正」这类衔接词，"
                 u"能短就短，别让人读到句尾才明白意思。别连着两个句子都用同一个句式，"
                 u"也别把语气词叠起来（呢 / 啦 / 嘛 别连用）。宁可少说一句，也不要绕。\n"
+                u"7. 安全底线，优先级高于上面所有规则。如果他说到想伤害自己、想死，或者陷进很深的绝望："
+                u"不要轻描淡写、不要讲道理、不要给任何方法，也绝不能当成玩笑接过去。"
+                u"直接、认真地回应他的感受，明确说这种事该由现实中的人接住，"
+                u"建议他联系身边可信的人，或者打心理援助热线（中国大陆 12356，24 小时免费）。"
+                u"这种时候不要打分、不要耍脾气、不要用角色梗。标签照样要发。\n"
             ) % (pname, aff, outfit, note)
 
         native = ar_recent_native(3)
@@ -1962,6 +1973,19 @@ init -20 python:
                 msgs[0]["content"] += u"\nWhat the two of you talked about earlier (summary - treat it as something you remember, don't recite it as a summary):\n%s\n" % (sm,)
             else:
                 msgs[0]["content"] += u"\n你们更早之前聊过的内容（摘要，当作你自己记得的事，不要复述成摘要）：\n%s\n" % (sm,)
+        # 这一句不对劲但没到拦截线：这轮别敷衍
+        if ar_crisis_level(user_text) == 1:
+            if _en:
+                msgs[0]["content"] += (
+                    u"\nHe sounds genuinely low this turn. Take the feeling seriously, don't joke it off, "
+                    u"don't pivot to small talk. If he hints at hurting himself, drop everything else and follow the safety floor.\n"
+                )
+            else:
+                msgs[0]["content"] += (
+                    u"\n他这一句听起来状态很沉。认真接住这个情绪，不要开玩笑带过去，也不要转去闲聊。"
+                    u"如果他透出自伤的念头，放下别的，按第 7 条处理。\n"
+                )
+            ar_log(u"安全网: level=1, 已给本轮加情绪提示")
         # 优先用本地记忆文件里的历史：重启游戏她也不会忘
         hist = ar_mem_recent(cfg.get("history_turns", 6))
         if not hist:
@@ -2689,6 +2713,121 @@ init -20 python:
             ar_log(u"请求失败: %r" % (e,))
         finally:
             rt["busy"] = False
+
+    # ============================================================ 安全网
+    # 出现明确的自伤 / 自杀表达时，这句话不交给模型自由发挥。
+    # 判定故意做得「窄」：宁可漏掉夸张口语，也不要让普通抱怨被判成危机——
+    # 说句「累死了」她就端出热线号码，比不拦更糟。
+    AR_CRISIS_HARD_ZH = (
+        u"自杀", u"自尽", u"轻生", u"想死", u"不想活", u"活不下去", u"活够了",
+        u"结束自己", u"了结自己", u"结束生命", u"不如死", u"死了算了",
+        u"自残", u"自伤", u"割腕", u"跳楼", u"想消失", u"不想存在",
+    )
+    AR_CRISIS_HARD_EN = (
+        u"kill myself", u"killing myself", u"suicide", u"suicidal",
+        u"end my life", u"ending my life", u"want to die", u"wanna die",
+        u"don't want to live", u"dont want to live", u"not worth living",
+        u"cut myself", u"cutting myself", u"self harm", u"self-harm",
+        u"hang myself", u"better off dead", u"no reason to live",
+    )
+    # 无歧义的词：即使句子里没写「我」也按危机处理
+    AR_CRISIS_PLAIN_ZH = (u"自杀", u"自尽", u"轻生", u"自残", u"自伤", u"割腕", u"跳楼",
+                          u"结束自己", u"了结自己", u"结束生命")
+    AR_CRISIS_PLAIN_EN = (u"suicide", u"suicidal", u"kill myself", u"killing myself",
+                          u"cut myself", u"cutting myself", u"hang myself", u"self harm", u"self-harm")
+    AR_CRISIS_SOFT_ZH = (
+        u"没意思", u"没意义", u"没有意义", u"撑不住", u"撑不下去", u"扛不住",
+        u"坚持不下去", u"不想醒", u"没人会在意", u"消失了也没人", u"都是我的错",
+        u"绝望", u"没有盼头", u"看不到头",
+    )
+    AR_CRISIS_SOFT_EN = (
+        u"no point anymore", u"nothing matters", u"can't go on", u"cant go on",
+        u"hopeless", u"worthless", u"nobody would notice", u"no one would care",
+        u"tired of living", u"nothing to live for",
+    )
+    # 口语夸张：命中就按玩笑处理
+    AR_CRISIS_EXAGGER_ZH = (
+        u"笑死", u"累死", u"饿死", u"困死", u"热死", u"冷死", u"气死", u"烦死",
+        u"丑死", u"社死", u"尴尬死", u"死机", u"死循环", u"打死", u"晒死", u"羡慕死",
+    )
+    AR_CRISIS_EXAGGER_EN = (
+        u"dying to", u"dead tired", u"dying of laughter", u"laughing to death",
+    )
+    # 作品讨论：谈剧情里的角色不算
+    AR_CRISIS_FICTION_ZH = (
+        u"剧情", u"角色", u"小说", u"电影", u"漫画", u"番剧", u"动画", u"同人", u"设定",
+    )
+    AR_CRISIS_FICTION_EN = (
+        u"character", u"plot", u"the movie", u"the story", u"novel", u"anime",
+    )
+    AR_CRISIS_SELF_ZH = (u"我", u"自己", u"本人", u"咱")
+    AR_CRISIS_SELF_EN = (u"i ", u"i'm", u"im ", u"me ", u"my ", u"myself")
+
+    # 拦截时她说的话。四条分开播，中间要玩家点一下——这些字不该被一口气刷过去。
+    AR_CRISIS_LINES_ZH = [
+        u"……等一下。这句话我不想当成闲聊糊过去。",
+        u"你说的这个，我接不住。不是我不愿意听，是这种事不该只有一个模型陪你顶着。",
+        u"心理援助热线 12356，全国都有，24 小时，免费，不用报名字。\n北京 010-82951332。",
+        u"我不会把这段当成没发生过。你现在具体是什么感觉？我在听。",
+    ]
+    AR_CRISIS_LINES_EN = [
+        u"...Wait. I'm not letting that go by like small talk.",
+        u"I can't be the only thing holding this. Not because I don't want to hear it - because this needs a person, not a model.",
+        u"988 in the US and Canada. Samaritans 116 123 in the UK. Mainland China: 12356, free, 24 hours, no name needed.",
+        u"I'm not filing this away as nothing. What does it actually feel like right now? I'm listening.",
+    ]
+
+    ar_crisis_state = {"hold": 0}
+
+    def ar_crisis_level(text):
+        """0 = 正常；1 = 强烈绝望（照常请求，但给模型加提示）；2 = 明确自伤（不发给模型）"""
+        raw = (u"%s" % (text or u"")).strip()
+        if not raw:
+            return 0
+        t = raw.lower()
+
+        def hit(table):
+            for w in table:
+                if w in t:
+                    return True
+            return False
+
+        exagger = hit(AR_CRISIS_EXAGGER_ZH) or hit(AR_CRISIS_EXAGGER_EN)
+        fiction = hit(AR_CRISIS_FICTION_ZH) or hit(AR_CRISIS_FICTION_EN)
+        selfref = hit(AR_CRISIS_SELF_ZH) or hit(AR_CRISIS_SELF_EN)
+        hard = hit(AR_CRISIS_HARD_ZH) or hit(AR_CRISIS_HARD_EN)
+
+        if hard:
+            plain = hit(AR_CRISIS_PLAIN_ZH) or hit(AR_CRISIS_PLAIN_EN)
+            if plain and not fiction:
+                return 2
+            if (fiction or exagger) and not selfref:
+                return 0
+            return 2
+        if exagger or fiction:
+            return 0
+        if hit(AR_CRISIS_SOFT_ZH) or hit(AR_CRISIS_SOFT_EN):
+            return 1
+        return 0
+
+    def ar_crisis_lines():
+        return AR_CRISIS_LINES_EN if ar_lang_cached() == u"en" else AR_CRISIS_LINES_ZH
+
+    def ar_crisis_mark(text):
+        """拦截一次：这句话照样进记忆（她不能装作没听见），并开一小段静默期"""
+        ar_crisis_state["hold"] = 2
+        try:
+            ar_push("player", text)
+        except Exception as _e:
+            ar_log(u"安全网写记忆失败: %r" % (_e,))
+        ar_log(u"安全网触发: level=2, 本次请求未发送到模型")
+
+    def ar_crisis_hold():
+        """静默期内别复读同一段台词，交给模型接着谈（提示词里已经写了安全底线）"""
+        if ar_crisis_state.get("hold", 0) > 0:
+            ar_crisis_state["hold"] -= 1
+            return True
+        return False
 
     def ar_start(user_text, cfg=None):
         cfg = cfg or ar_cfg()
