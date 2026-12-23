@@ -8,6 +8,7 @@ init -18 python:
     ar_ptab = u"conn"
     ar_f_base = u""
     ar_f_model = u""
+    ar_f_fb = u""
     ar_f_key = u""
     ar_f_city = u""
     ar_test_msg = u""
@@ -15,10 +16,11 @@ init -18 python:
 
     def ar_panel_load():
         """打开面板时把配置读进三个输入框变量"""
-        global ar_edit, ar_f_base, ar_f_model, ar_f_key, ar_f_city, ar_test_msg
+        global ar_edit, ar_f_base, ar_f_model, ar_f_fb, ar_f_key, ar_f_city, ar_test_msg
         ar_edit = ar_cfg()
         ar_f_base = ar_edit.get("api_base") or u""
         ar_f_model = ar_edit.get("model") or u""
+        ar_f_fb = ar_edit.get("fallback_model") or u""
         ar_f_key = ar_edit.get("api_key") or u""
         ar_f_city = ar_edit.get("weather_city") or u""
         ar_test_msg = u""
@@ -48,6 +50,7 @@ init -18 python:
             ar_panel_load()
         ar_edit["api_base"] = (ar_f_base or u"").strip().rstrip(u"/")
         ar_edit["model"] = (ar_f_model or u"").strip()
+        ar_edit["fallback_model"] = (ar_f_fb or u"").strip()
         ar_edit["api_key"] = (ar_f_key or u"").strip()
         ok = ar_cfg_save(ar_edit)
         global ar_test_msg
@@ -61,6 +64,11 @@ init -18 python:
         ar_f_base = base
         if model:
             ar_f_model = model
+        ar_p_apply()
+
+    def ar_p_pick_fallback(model):
+        global ar_f_fb, ar_test_msg
+        ar_f_fb = u"" if ar_f_fb == model else model
         ar_p_apply()
 
     def ar_p_pick_model(model):
