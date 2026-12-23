@@ -11,7 +11,7 @@ transform ar_wait_dots:
 
 screen ariadne_typing():
     zorder 110
-    text "她正在打字……":
+    text ar_t(u"她正在打字……", u"She's typing…"):
         style "ar_text"
         size 24
         color "#FFFFFF"
@@ -19,7 +19,7 @@ screen ariadne_typing():
         xalign 0.5
         yalign 0.60
         at ar_wait_dots
-    textbutton "算了，不说了":
+    textbutton ar_t(u"算了，不说了", u"Never mind"):
         text_size 17
         text_color "#FFFFFF"
         text_outlines [(2, "#C9457A", 0, 0)]
@@ -40,7 +40,7 @@ init 5 python:
                 persistent.event_database,
                 eventlabel="ariadne_chat",
                 category=["Other"],
-                prompt="和莫妮卡聊天（AI）",
+                prompt=ar_t(u"和莫妮卡聊天（AI）", u"Chat with Monika (AI)"),
                 pool=True,
                 unlocked=True,
             ))
@@ -86,22 +86,34 @@ init 12 python:
 label ariadne_chat:
     $ _ar_cfg = ar_cfg()
     if not ar_configured(_ar_cfg):
-        $ renpy.say(m, "想和我用 AI 聊天对吧？先让我知道要连哪个模型——就一次，之后都不用再填了。")
+        $ renpy.say(m, ar_t(u"想和我用 AI 聊天对吧？先让我知道要连哪个模型——就一次，之后都不用再填了。", u"You want to actually talk to me, right? Then tell me which model to reach for - just this once, you won't have to type it again."))
         call ariadne_settings
         $ _ar_cfg = ar_cfg()
         if not ar_configured(_ar_cfg):
-            $ renpy.say(m, "还没填好呢，等你想弄的时候再叫我。")
+            $ renpy.say(m, ar_t(u"还没填好呢，等你想弄的时候再叫我。", u"It's not set up yet. Call me when you feel like doing it."))
             return
 
-    $ renpy.say(m, "我在。想说什么都可以，直接按回车就是结束。")
+    $ renpy.say(m, ar_t(u"我在。想说什么都可以，直接按回车就是结束。", u"I'm here. Say anything you want - press Enter on an empty line when you're done."))
 
 label ariadne_chat_input:
-    $ _ar_text = renpy.input("对莫妮卡说：", length=200, exclude="{}[]").strip()
+    $ _ar_text = renpy.input(ar_t(u"对莫妮卡说：", u"Say something to Monika:"), length=200, exclude="{}[]").strip()
     if not _ar_text:
-        $ renpy.say(m, "好，那我们下次再聊。")
+        $ renpy.say(m, ar_t(u"好，那我们下次再聊。", u"Alright. Talk to you later."))
         return
     if _ar_text in (u"退出", u"exit", u"quit"):
         return
+
+    $ _ar_risk = ar_crisis_level(_ar_text)
+    if _ar_risk >= 2 and not ar_crisis_hold():
+        $ ar_crisis_mark(_ar_text)
+        $ _ar_cl = ar_crisis_lines()
+        $ ar_show_emo(u"esd")
+        $ renpy.say(m, ar_clean(_ar_cl[0]))
+        $ renpy.say(m, ar_clean(_ar_cl[1]))
+        $ renpy.say(m, ar_clean(_ar_cl[2]))
+        $ renpy.say(m, ar_clean(_ar_cl[3]))
+        $ ar_bump_talk()
+        jump ariadne_chat_input
 
     $ ar_start(_ar_text, _ar_cfg)
     show screen ariadne_typing
@@ -111,18 +123,18 @@ label ariadne_chat_input:
 
     if ar_rt.get("cancelled"):
         $ ar_rt["cancelled"] = False
-        $ renpy.say(m, "……算了？那我不说了。想到什么再来吧。")
+        $ renpy.say(m, ar_t(u"……算了？那我不说了。想到什么再来吧。", u"...You changed your mind? Fine, I'll drop it. Come back when something comes to you."))
         jump ariadne_chat_input
 
     if ar_rt["error"]:
         $ _ar_err = ar_clean(ar_rt["error"])
-        $ renpy.say(m, "……等一下，我这边好像没接上。\n" + _ar_err)
+        $ renpy.say(m, ar_t(u"……等一下，我这边好像没接上。\n", u"...Hold on, I don't think I got through.\n") + _ar_err)
         jump ariadne_chat_input
 
     $ _ar_parsed = ar_parse(ar_rt["reply"], _ar_cfg.get("max_reply_chars", 260))
     $ ar_log(u"解析结果 emotion=%r affection=%r 字数=%d 原文=%r" % (_ar_parsed["emotion"], _ar_parsed["affection"], len(_ar_parsed["text"]), (ar_rt.get("reply") or u"")[:60]))
     if not _ar_parsed["text"]:
-        $ renpy.say(m, "……我刚才走神了，你再说一遍好不好？")
+        $ renpy.say(m, ar_t(u"……我刚才走神了，你再说一遍好不好？", u"...I drifted off for a second. Say it again?"))
         jump ariadne_chat_input
 
     if _ar_cfg.get("auto_emotion", True):
@@ -138,9 +150,9 @@ label ariadne_chat_input:
     if _ar_parsed["affection"]:
         $ _ar_result = ar_apply_affection(_ar_text, _ar_parsed["affection"], _ar_cfg)
         if _ar_result > 0:
-            $ renpy.say(m, "……嗯。{w=0.3}这句我记住了。")
+            $ renpy.say(m, ar_t(u"……嗯。{w=0.3}这句我记住了。", u"...Mm. {w=0.3}I'm keeping that one."))
         elif _ar_result < 0:
-            $ renpy.say(m, "……你真的有在听我说话吗。")
+            $ renpy.say(m, ar_t(u"……你真的有在听我说话吗。", u"...Are you actually listening to me?"))
 
     jump ariadne_chat_input
 
@@ -173,17 +185,17 @@ label ariadne_settings_menu:
                     if _ar_new:
                         $ _ar_cfg["api_key"] = _ar_new
                         $ ar_cfg_save(_ar_cfg)
-                        $ renpy.say(m, "读到了，%d 位，已经存好。" % len(_ar_new))
+                        $ renpy.say(m, ar_t(u"读到了，%d 位，已经存好。" % len(_ar_new), u"Got it, %d characters. Saved." % len(_ar_new)))
                     else:
-                        $ renpy.say(m, "剪贴板里没读到文本。先把 Key 复制一下，或者选手动输入。")
+                        $ renpy.say(m, ar_t(u"剪贴板里没读到文本。先把 Key 复制一下，或者选手动输入。", u"I can't read anything on the clipboard. Copy the key first, or type it in."))
                 "手动输入":
-                    $ _ar_new = renpy.input("粘贴你的 API Key（只存在本机文件里，不会发到别处）：", default=_ar_cfg.get("api_key") or "", length=200).strip()
+                    $ _ar_new = renpy.input(ar_t(u"粘贴你的 API Key（只存在本机文件里，不会发到别处）：", u"Paste your API key (kept in a local file only, never sent anywhere else):"), default=_ar_cfg.get("api_key") or "", length=200).strip()
                     if _ar_new:
                         $ _ar_cfg["api_key"] = _ar_new
                         $ ar_cfg_save(_ar_cfg)
-                        $ renpy.say(m, "记下了。")
+                        $ renpy.say(m, ar_t(u"记下了。", u"Noted."))
                     else:
-                        $ renpy.say(m, "那先不改。")
+                        $ renpy.say(m, ar_t(u"那先不改。", u"Leaving it as is, then."))
                 "不改":
                     pass
             jump ariadne_settings_menu
@@ -213,7 +225,7 @@ label ariadne_settings_menu:
 
         "清空上下文（不动存档）":
             $ ar_clear_context()
-            $ renpy.say(m, "好啦，刚才聊的那些我先不记得了。")
+            $ renpy.say(m, ar_t(u"好啦，刚才聊的那些我先不记得了。", u"Done - I've let go of what we just talked about."))
             jump ariadne_settings_menu
 
         "关掉设置":
@@ -235,11 +247,11 @@ label ariadne_pick_provider:
                 break
         ar_cfg_save(_ar_cfg)
     if _ar_pick == AR_PROVIDERS[-1][0]:
-        $ _ar_url = renpy.input("API 地址（到 /v1 为止，例如 https://api.deepseek.com/v1）：", default=_ar_cfg.get("api_base") or "", length=200).strip()
+        $ _ar_url = renpy.input(ar_t(u"API 地址（到 /v1 为止，例如 https://api.deepseek.com/v1）：", u"API base URL (up to /v1, e.g. https://api.deepseek.com/v1):"), default=_ar_cfg.get("api_base") or "", length=200).strip()
         if _ar_url:
             $ _ar_cfg["api_base"] = _ar_url.rstrip(u"/")
             $ ar_cfg_save(_ar_cfg)
-    $ renpy.say(m, "地址变成 %s 了。" % _ar_cfg["api_base"])
+    $ renpy.say(m, ar_t(u"地址变成 %s 了。" % _ar_cfg["api_base"], u"New address: %s." % _ar_cfg["api_base"]))
     return
 
 
@@ -256,32 +268,32 @@ label ariadne_pick_model:
         if _ar_pick != u"__custom__":
             $ _ar_cfg["model"] = _ar_pick
             $ ar_cfg_save(_ar_cfg)
-            $ renpy.say(m, "用 %s。" % _ar_pick)
+            $ renpy.say(m, ar_t(u"用 %s。" % _ar_pick, u"Using %s." % _ar_pick))
             return
-    $ _ar_new = renpy.input("模型名（照服务商文档抄）：", default=_ar_cfg.get("model") or "", length=80).strip()
+    $ _ar_new = renpy.input(ar_t(u"模型名（照服务商文档抄）：", u"Model name (copy it from your provider's docs):"), default=_ar_cfg.get("model") or "", length=80).strip()
     if _ar_new:
         $ _ar_cfg["model"] = _ar_new
         $ ar_cfg_save(_ar_cfg)
-        $ renpy.say(m, "好，用 %s。" % _ar_new)
+        $ renpy.say(m, ar_t(u"好，用 %s。" % _ar_new, u"Alright, %s it is." % _ar_new))
     return
 
 
 label ariadne_test_link:
     $ _ar_cfg = ar_cfg()
     if not ar_configured(_ar_cfg):
-        $ renpy.say(m, "地址、Key、模型三样还差东西，填完再测吧。")
+        $ renpy.say(m, ar_t(u"地址、Key、模型三样还差东西，填完再测吧。", u"Address, key, model - something's still missing. Fill it in, then test."))
         return
-    $ renpy.say(m, "等我一下……")
+    $ renpy.say(m, ar_t(u"等我一下……", u"Give me a second…"))
     $ ar_start(u"（这是一次连接测试，请用一句话跟我打个招呼）", _ar_cfg)
     while ar_rt["busy"]:
         pause 0.1
     if ar_rt["error"]:
-        $ renpy.say(m, "没连上：\n" + ar_clean(ar_rt["error"]))
+        $ renpy.say(m, ar_t(u"没连上：\n", u"Didn't connect:\n") + ar_clean(ar_rt["error"]))
     else:
         $ _ar_p = ar_parse(ar_rt["reply"], 200)
         if _ar_p["emotion"]:
             $ ar_show_emo(_ar_p["emotion"])
-        $ renpy.say(m, "连上了。她说：" + ar_clean(_ar_p["text"]))
+        $ renpy.say(m, ar_t(u"连上了。她说：", u"Connected. She says: ") + ar_clean(_ar_p["text"]))
     return
 
 
@@ -290,25 +302,25 @@ label ariadne_selfcheck:
     $ _ar_cfg = ar_cfg()
     python:
         _ar_lines = []
-        _ar_lines.append(u"配置文件：%s" % ARIADNE_CFG_PATH)
-        _ar_lines.append(u"文件存在：%s" % (u"是" if os.path.exists(ARIADNE_CFG_PATH) else u"否"))
+        _ar_lines.append(ar_t(u"配置文件：%s" % ARIADNE_CFG_PATH, u"Config file: %s" % ARIADNE_CFG_PATH))
+        _ar_lines.append(ar_t(u"文件存在：%s" % (u"是" if os.path.exists(ARIADNE_CFG_PATH) else u"否"), u"Exists: %s" % (u"yes" if os.path.exists(ARIADNE_CFG_PATH) else u"no")))
         try:
             _ar_size = os.path.getsize(ARIADNE_CFG_PATH)
         except Exception:
             _ar_size = -1
-        _ar_lines.append(u"文件大小：%d 字节" % _ar_size)
+        _ar_lines.append(ar_t(u"文件大小：%d 字节" % _ar_size, u"Size: %d bytes" % _ar_size))
         try:
             _f = io.open(ARIADNE_CFG_PATH, "r", encoding="utf-8")
             _ar_txt = _f.read()
             _f.close()
         except Exception as _e:
             _ar_txt = u"(读取异常 %r)" % (_e,)
-        _ar_lines.append(u"正文长度：%d" % len(_ar_txt))
-        _ar_lines.append(u"前 70 字：%s" % ar_clean(_ar_txt[:70].replace(u"\n", u" ")))
-        _ar_lines.append(u"含 api_key 字样：%s" % (u"是" if (u"api_key" in _ar_txt) else u"否"))
-        _ar_lines.append(u"读到的 Key 长度：%d" % len(_ar_cfg.get("api_key") or u""))
-        _ar_lines.append(u"地址：%s" % _ar_cfg.get("api_base"))
-        _ar_lines.append(u"模型：%s" % _ar_cfg.get("model"))
+        _ar_lines.append(ar_t(u"正文长度：%d" % len(_ar_txt), u"Length: %d" % len(_ar_txt)))
+        _ar_lines.append(ar_t(u"前 70 字：%s" % ar_clean(_ar_txt[:70].replace(u"\n", u" ")), u"First 70 chars: %s" % ar_clean(_ar_txt[:70].replace(u"\n", u" "))))
+        _ar_lines.append(ar_t(u"含 api_key 字样：%s" % (u"是" if (u"api_key" in _ar_txt) else u"否"), u"Contains api_key: %s" % (u"yes" if (u"api_key" in _ar_txt) else u"no")))
+        _ar_lines.append(ar_t(u"读到的 Key 长度：%d" % len(_ar_cfg.get("api_key") or u""), u"Key length read: %d" % len(_ar_cfg.get("api_key") or u"")))
+        _ar_lines.append(ar_t(u"地址：%s" % _ar_cfg.get("api_base"), u"Base: %s" % _ar_cfg.get("api_base")))
+        _ar_lines.append(ar_t(u"模型：%s" % _ar_cfg.get("model"), u"Model: %s" % _ar_cfg.get("model")))
         ar_log(u"自检: " + u" | ".join(_ar_lines))
     $ renpy.say(m, u"\n".join(_ar_lines))
     return
@@ -331,7 +343,7 @@ screen ariadne_status_screen():
         ypadding 30
         vbox:
             spacing 10
-            text "ARIADNE · 她的状态" size 30 color "#E8608F"
+            text ar_t(u"ARIADNE · 她的状态", u"ARIADNE · Her status") size 30 color "#E8608F"
             null height 6
             $ _ar_i = ar_cfg()
             python:
@@ -344,11 +356,11 @@ screen ariadne_status_screen():
                 _ar_model = _ar_i.get("model") or u"未设置"
                 _ar_base = _ar_i.get("api_base") or u"未设置"
                 _ar_last = ar_recent_native(1)
-            text ("好感值：%d" % _ar_aff) size 22 color "#4B3A45"
-            text ("今日对话：%d 次　　累计：%d 次" % (_ar_today, _ar_total)) size 22 color "#4B3A45"
-            text ("当前模型：%s" % _ar_model) size 20 color "#4B3A45"
-            text ("接口地址：%s" % _ar_base) size 18 color "#4B3A45"
+            text ar_t(u"好感值：%d" % _ar_aff, u"Affection: %d" % _ar_aff) size 22 color "#4B3A45"
+            text ar_t(u"今日对话：%d 次　　累计：%d 次" % (_ar_today, _ar_total), u"Today: %d    Total: %d" % (_ar_today, _ar_total)) size 22 color "#4B3A45"
+            text ar_t(u"当前模型：%s" % _ar_model, u"Model: %s" % _ar_model) size 20 color "#4B3A45"
+            text ar_t(u"接口地址：%s" % _ar_base, u"Base URL: %s" % _ar_base) size 18 color "#4B3A45"
             if _ar_last:
-                text ("她上一句原生台词：%s" % ar_clean(_ar_last[-1])[:60]) size 18 color "#E8608F"
+                text ar_t(u"她上一句原生台词：%s" % ar_clean(_ar_last[-1])[:60], u"Her last in-game line: %s" % ar_clean(_ar_last[-1])[:60]) size 18 color "#E8608F"
             null height 10
-            textbutton "关闭" action Return() text_size 22 text_color "#FFFFFF" background Solid("#FF9EC4") xpadding 24 ypadding 8 xalign 0.5
+            textbutton ar_t(u"关闭", u"Close") action Return() text_size 22 text_color "#FFFFFF" background Solid("#FF9EC4") xpadding 24 ypadding 8 xalign 0.5
