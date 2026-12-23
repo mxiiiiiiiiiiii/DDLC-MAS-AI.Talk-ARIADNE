@@ -77,6 +77,10 @@ init -20 python:
         u"weather_follow": True,
         # zh = 中文（配 MAS 汉化版）；en = English（配原版英文 MAS）
         u"language": u"zh",
+        # 主模型挂了自动换这个（空 = 不启用）
+        u"fallback_model": u"",
+        # ui = 她跟着界面语言说话；zh / en = 强制
+        u"reply_language": u"ui",
     }
 
     def ar_lang(cfg=None):
@@ -103,6 +107,17 @@ init -20 python:
         """界面文案：中文 / English 二选一"""
         return en if ar_lang_cached() == u"en" else zh
 
+    def ar_reply_lang(cfg=None):
+        """她说什么语言。ui = 跟界面走（默认）；zh / en = 强制，方便界面中文但她回英文。"""
+        try:
+            c = cfg if cfg is not None else ar_cfg()
+            v = (u"%s" % (c.get("reply_language", u"ui"),)).strip().lower()
+        except Exception:
+            return u"zh"
+        if v in (u"zh", u"en"):
+            return v
+        return ar_lang(c)
+
     def ar_sync_topic_lang():
         """切语言后同步已注册的话题标题（下次打开话题列表就能看到）"""
         try:
@@ -117,7 +132,45 @@ init -20 python:
             return False
 
     # 线程只读写的运行时状态
-    ar_rt = {"busy": False, "reply": None, "error": None, "raw": None, "cancelled": False}
+    ar_rt = {"busy": False, "reply": None, "error": None, "raw": None, "cancelled": False, "used_fallback": False}
+
+    # ---------------------------------------------------- 本次开机的用量（只在本进程内累加）
+    # 余额只能看到还剩多少，看不到聊一次掉多少，调压缩/长度策略时没有参照物。
+    ar_usage = {"calls": 0, "fail": 0, "prompt": 0, "completion": 0, "reason": 0}
+
+    def ar_usage_track(u_):
+        try:
+            u_ = u_ or {}
+            ar_usage["calls"] += 1
+            ar_usage["prompt"] += int(u_.get("prompt_tokens") or 0)
+            ar_usage["completion"] += int(u_.get("completion_tokens") or 0)
+            det = (u_.get("completion_tokens_details") or {})
+            ar_usage["reason"] += int(det.get("reasoning_tokens") or 0)
+        except Exception:
+            pass
+
+    def ar_usage_reset():
+        for k in ar_usage:
+            ar_usage[k] = 0
+        ar_log(u"用量统计已清零")
+
+    def ar_knum(n):
+        try:
+            return u"%s" % format(int(n or 0), u",")
+        except Exception:
+            return u"%s" % (n,)
+
+    def ar_usage_line():
+        n = ar_usage.get("calls", 0)
+        if not n:
+            return ar_t(u"这次开机还没发过请求", u"No requests yet this session")
+        return ar_t(
+            u"本次 %d 次请求 · 输入 %s · 输出 %s（思考 %s）· 失败 %d 次" % (
+                n, ar_knum(ar_usage["prompt"]), ar_knum(ar_usage["completion"]),
+                ar_knum(ar_usage["reason"]), ar_usage.get("fail", 0)),
+            u"%d requests · in %s · out %s (reasoning %s) · %d failed" % (
+                n, ar_knum(ar_usage["prompt"]), ar_knum(ar_usage["completion"]),
+                ar_knum(ar_usage["reason"]), ar_usage.get("fail", 0)))
 
     def ar_cancel():
         """玩家在等待时按「算了」：标记作废，界面立刻放行（后台请求跑完即丢，不影响下次）"""
@@ -1894,7 +1947,7 @@ init -20 python:
         if _weather:
             ar_log(u"天气注入: %s" % (_weather.strip(),))
         outfit = (outfit or u"") + _weather
-        _en = (ar_lang(cfg) == u"en")
+        _en = (ar_reply_lang(cfg) == u"en")
         if _en:
             note = AR_TONE_NOTE_EN.get(cfg.get("tone"), AR_TONE_NOTE_EN[u"原作向"])
             sys_p = (
@@ -1991,7 +2044,7 @@ init -20 python:
         except Exception:
             pass
         msgs = [{"role": "system", "content": ar_persona(cfg)}]
-        _en = (ar_lang(cfg) == u"en")
+        _en = (ar_reply_lang(cfg) == u"en")
         sm = ar_mem_summary()
         if sm:
             if _en:
@@ -2685,31 +2738,73 @@ init -20 python:
             return ar_t(u"接口地址格式不对，要 http:// 或 https:// 开头。", u"The base URL format is wrong - it must start with http:// or https://.")
         return ar_t(u"没连上：%s" % txt[:160], u"Couldn't connect: %s" % txt[:160])
 
+    def ar_request_once(cfg, user_text):
+        """发一次请求。返回 (data, payload)。服务商不认思考参数时剥掉再试一次。"""
+        base = (cfg.get("api_base") or u"").rstrip(u"/")
+        if not base:
+            raise RuntimeError(ar_t(u"还没填 API 地址", u"No API base URL set"))
+        if not cfg.get("api_key") and not ar_is_local(base):
+            raise RuntimeError(ar_t(u"还没填 Key", u"No key set"))
+        url = base + u"/chat/completions"
+        payload = ar_build_payload(cfg, user_text)
+        try:
+            return ar_http_json(url, cfg.get("api_key"), payload,
+                                timeout=cfg.get("timeout", 45),
+                                verify=cfg.get("verify_ssl", True)), payload
+        except Exception as e1:
+            if ("reasoning_effort" in payload) or ("thinking" in payload):
+                ar_log(u"带思考参数失败，剥掉重试: %r" % (e1,))
+                payload.pop("reasoning_effort", None)
+                payload.pop("thinking", None)
+                return ar_http_json(url, cfg.get("api_key"), payload,
+                                    timeout=cfg.get("timeout", 45),
+                                    verify=cfg.get("verify_ssl", True)), payload
+            raise
+
+    def ar_can_fallback(e):
+        """换模型有没有用：Key 错、余额不足、被禁，换谁都是同样的结果"""
+        code = getattr(e, "code", None)
+        if code is None:
+            try:
+                import re as _re
+                m = _re.search(u"HTTP Error (\\d+)", u"%s" % (e,))
+                if m:
+                    code = int(m.group(1))
+            except Exception:
+                pass
+        if code in (401, 402, 403):
+            return False
+        return True
+
     def ar_worker(cfg, user_text):
         rt = ar_rt
         try:
-            base = (cfg.get("api_base") or u"").rstrip(u"/")
-            if not base:
-                raise RuntimeError(ar_t(u"还没填 API 地址", u"No API base URL set"))
-            if not cfg.get("api_key") and not ar_is_local(base):
-                raise RuntimeError(ar_t(u"还没填 Key", u"No key set"))
-            url = base + u"/chat/completions"
-            payload = ar_build_payload(cfg, user_text)
-            try:
-                data = ar_http_json(url, cfg.get("api_key"), payload,
-                                   timeout=cfg.get("timeout", 45),
-                                   verify=cfg.get("verify_ssl", True))
-            except Exception as e1:
-                # 服务商不认思考参数（或模型不支持）时，剥掉再试一次
-                if ("reasoning_effort" in payload) or ("thinking" in payload):
-                    ar_log(u"带思考参数失败，剥掉重试: %r" % (e1,))
-                    payload.pop("reasoning_effort", None)
-                    payload.pop("thinking", None)
-                    data = ar_http_json(url, cfg.get("api_key"), payload,
-                                       timeout=cfg.get("timeout", 45),
-                                       verify=cfg.get("verify_ssl", True))
-                else:
+            # 主模型失败且配了备用模型时，自动换一个再试一次：
+            # 限流、超时、5xx、模型名写错这些换模型都有救，别让玩家对着报错重启游戏。
+            models = [cfg.get("model") or u""]
+            _fb = (u"%s" % (cfg.get("fallback_model") or u"",)).strip()
+            if _fb and _fb not in models:
+                models.append(_fb)
+            data = None
+            payload = None
+            _last = None
+            for _i, _mdl in enumerate(models):
+                _sub = dict(cfg)
+                _sub["model"] = _mdl
+                try:
+                    data, payload = ar_request_once(_sub, user_text)
+                    if _i > 0:
+                        rt["used_fallback"] = True
+                        ar_log(u"备用模型接上了: %s（主模型 %s 没成）" % (_mdl, models[0]))
+                    break
+                except Exception as e:
+                    _last = e
+                    if (_i + 1) < len(models) and ar_can_fallback(e):
+                        ar_log(u"模型 %s 失败，换 %s 再试: %r" % (_mdl, models[_i + 1], e))
+                        continue
                     raise
+            if data is None:
+                raise _last
             rt["raw"] = data
             try:
                 msg = data["choices"][0]["message"]
@@ -2728,6 +2823,7 @@ init -20 python:
                 rt["usage"] = {}
                 rt["reasoning_tokens"] = 0
             rt["error"] = None
+            ar_usage_track(rt.get("usage"))
             ar_log(u"请求成功 model=%s effort=%s 思考tokens=%d len=%d ctx=%s" % (
                 cfg.get("model"), cfg.get("reasoning_effort"),
                 rt.get("reasoning_tokens") or 0, len(content or u""),
@@ -2735,6 +2831,7 @@ init -20 python:
         except Exception as e:
             rt["reply"] = None
             rt["error"] = ar_friendly_error(e)
+            ar_usage["fail"] = ar_usage.get("fail", 0) + 1
             ar_log(u"请求失败: %r" % (e,))
         finally:
             rt["busy"] = False
