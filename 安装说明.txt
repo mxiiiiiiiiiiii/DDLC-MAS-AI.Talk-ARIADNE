@@ -66,7 +66,6 @@ game\Submods\ARIADNE\ariadne_ui.rpy        聊天流程、打字提示、话题�
 game\Submods\ARIADNE\ui\                   面板素材与图标
 game\Submods\ARIADNE\cacert.pem            老引擎发 HTTPS 用的根证书
 README.md                                   完整说明
-设计文档.md                                 设计取舍与边界
 
 ————————————————————————————————
 六、授权
