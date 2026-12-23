@@ -14,3 +14,8 @@ _tools/status_v07.png
 _tools/mem_clear.png
 __pycache__/
 *.pyc
+dist/
+_patch/
+_参考MAS/
+实验1-HTTPS/
+旧版归档/
