@@ -18,6 +18,9 @@ init -16 python:
     # 主界面独立「打扮」面板开关
     ar_look_open = False
 
+    # 「她记得什么」面板开关
+    ar_mem_open = False
+
     # 打扮面板的二级导航：一级=类别，二级=拥有状态
     ar_look_cat = "clothes"
     ar_look_tab = "own"
@@ -65,7 +68,7 @@ screen ariadne_panel():
     # 现实天气模式下，隔一会儿检查一次房间天气要不要跟着现实变
     timer 20.0 repeat True action Function(ar_weather_sync_game)
 
-    if not ar_open and not ar_look_open:
+    if not ar_open and not ar_look_open and not ar_mem_open:
         textbutton "AI":
             xalign 0.995
             yalign 0.94
@@ -400,6 +403,7 @@ screen ariadne_panel():
                                         hbox:
                                             spacing 10
                                             text ar_t(u"本地记忆", u"Local memory") size 13 color AR_C_MUTE yalign 0.5
+                                            textbutton ar_t(u"看全部", u"Show all") action [SetVariable("ar_open", False), SetVariable("ar_mem_open", True)] text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 2
                                             textbutton ar_t(u"压缩中…" if ar_mem_cmp.get("busy") else u"压缩", u"Compressing…" if ar_mem_cmp.get("busy") else u"Compress") action Function(ar_mem_compress, True) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 2
                                             textbutton ar_t(u"清空", u"Clear memory") action Function(ar_mem_clear) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 2
                                             if ar_mem_cmp.get("msg"):
@@ -470,7 +474,7 @@ screen ariadne_look():
 
     timer 1.0 action Function(ar_look_dump_acs)
 
-    if not ar_open and not ar_look_open:
+    if not ar_open and not ar_look_open and not ar_mem_open:
         textbutton ar_t(u"打扮", u"Look"):
             xalign 0.995
             yalign 0.878
@@ -573,6 +577,80 @@ screen ariadne_look():
                     textbutton ar_t(u"应用", u"Apply") action Function(ar_look_apply) text_size 14 text_color u"#FFFFFF" background Frame(ar_ui("tab_on.png"), 7, 7) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 20 ypadding 5
                     textbutton ar_t(u"还原", u"Discard") action Function(ar_look_close, True) text_size 14 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 20 ypadding 5
                     text ar_t(u"点一下先试穿，「应用」才会记下来。", u"Click to preview - Apply keeps it.") size 11 color AR_C_MUTE yalign 0.5
+
+
+# ============================================================ 「她记得什么」面板
+# 记忆一直是黑盒：玩家看不到她到底存了什么，也就没法纠正记错的东西。
+# 这里只是把本地那个 json 摊开给人看，删一条就真删一条。
+screen ariadne_memory():
+    zorder 122
+
+    if ar_mem_open:
+        $ _mi = ar_mem_load()
+        $ _msum = ar_mem_summary()
+        add Solid("#0000008C")
+        frame:
+            style_prefix "ar"
+            background Frame(ar_ui("panel.png"), 8, 8)
+            xsize 760
+            xalign 0.5
+            yalign 0.5
+            xpadding 22
+            ypadding 16
+            vbox:
+                spacing 8
+                fixed:
+                    xsize 716
+                    ysize 34
+                    text ar_t(u"她记得什么", u"What she remembers") size 22 color AR_C_PINK bold True xalign 0.0 yalign 0.5
+                    textbutton u"×" action SetVariable("ar_mem_open", False) xalign 1.0 yalign 0.5 xpadding 9 ypadding 3 text_size 19 text_color AR_C_MUTE background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6)
+
+                text ar_t(u"这些就是下次开游戏她还会记得的东西。记错了就点 × 删掉那一条。", u"This is what she'll still remember next launch. If one is wrong, hit the × to drop it.") size 11 color AR_C_MUTE
+
+                frame:
+                    background Frame(ar_ui("card.png"), 5, 5)
+                    xsize 716
+                    xpadding 14
+                    ypadding 10
+                    vbox:
+                        spacing 3
+                        text ar_t(u"前情摘要 · %d 字" % (len(_msum),), u"Earlier summary · %d chars" % (len(_msum),)) size 12 color AR_C_MUTE
+                        if _msum:
+                            text ar_clean(_msum) size 13 color AR_C_INK xmaximum 688
+                        else:
+                            text ar_t(u"还没压缩过，暂时没有摘要。", u"Nothing compressed yet, so no summary.") size 13 color AR_C_MUTE
+
+                viewport:
+                    xsize 716
+                    ysize 296
+                    mousewheel True
+                    draggable True
+                    vbox:
+                        spacing 4
+                        if not _mi:
+                            text ar_t(u"还没有记住任何对话。", u"Nothing remembered yet.") size 13 color AR_C_MUTE
+                        for _i in range(len(_mi) - 1, -1, -1):
+                            $ _t, _who, _body = ar_mem_row(_mi[_i])
+                            frame:
+                                background Frame(ar_ui("card.png"), 5, 5)
+                                xsize 700
+                                xpadding 12
+                                ypadding 7
+                                hbox:
+                                    spacing 8
+                                    text _t size 11 color AR_C_MUTE
+                                    text _who size 12 color (AR_C_PINK_D if _mi[_i].get("src") == "ai" else AR_C_INK) bold True
+                                    text _body size 13 color AR_C_INK xmaximum 556
+                                    textbutton u"×" action Function(ar_mem_del, _i) xpadding 7 ypadding 1 text_size 15 text_color AR_C_MUTE background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6)
+
+                hbox:
+                    spacing 12
+                    textbutton ar_t(u"压缩较早的", u"Compress older") action Function(ar_mem_compress, True) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 3
+                    textbutton ar_t(u"清空全部", u"Clear all") action Function(ar_mem_clear) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 3
+                    if ar_mem_cmp.get("msg"):
+                        text ar_mem_cmp.get("msg") size 11 color AR_C_MUTE yalign 0.5
+                    text ar_t(u"共 %d 条" % (len(_mi),), u"%d lines total" % (len(_mi),)) size 11 color AR_C_MUTE yalign 0.5
+
 
 
 
