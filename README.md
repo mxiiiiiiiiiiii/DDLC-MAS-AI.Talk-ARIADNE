@@ -43,7 +43,7 @@ all live inside the game** — no external window, no framework to install, no A
 
 | Version | What changed |
 |---|---|
-| v1.0.2 | Look panel reorganized by body slot (13 categories: ribbon / thin ribbon / choker / hair clip / necklace / earrings / hat / other / holiday …); panel rebuilt as a three-level menu with owned and locked split apart; Chinese item names and thumbnail preview; all data built once and cached, so switching tabs no longer stutters |
+| v1.0.2 | Look panel reorganized by body slot (13 categories: ribbon / thin ribbon / choker / hair clip / necklace / earrings / hat / other / holiday …); panel rebuilt as a three-level menu with owned and locked split apart; Chinese item names and thumbnail preview; all data built once and cached, so switching tabs no longer stutters. Fixes: `Ribbon` was hijacked by the Chinese translation table and rendered as 丝带 (now `Head ribbon`); the AI settings panel no longer draws itself when the Look panel opens |
 | v1.0.1 | Chinese/English UI switch (panel pages, item names, slot names); fixed English strings being hijacked by the Chinese translation table (Clear → 晴天); panel "hide" became a small × |
 | v1.0.0 | First release: native dialogue flow, emotion mapping, direct affection writes, memory across launches, context compaction, spritepack awareness, weather integration |
 
@@ -391,7 +391,7 @@ dist/               built release packages
 
 | 版本 | 内容 |
 |---|---|
-| v1.0.2 | 打扮面板按部位分类（发带/丝带/颈饰/发夹/项链/耳饰/帽子/其他/节日等 13 类）；面板改成三级菜单，已拥有与未获得分栏；物品中文化与缩略图预览；数据一次性构建并缓存，切换标签不再卡顿 |
+| v1.0.2 | 打扮面板按部位分类（发带/丝带/颈饰/发夹/项链/耳饰/帽子/其他/节日等 13 类）；面板改成三级菜单，已拥有与未获得分栏；物品中文化与缩略图预览；数据一次性构建并缓存，切换标签不再卡顿。修复：英文界面下 `Ribbon` 被汉化表截成「丝带」（改用 `Head ribbon`）；打开打扮面板时 AI 设置面板会一起画出来 |
 | v1.0.1 | 中英界面切换（含面板三页、物品名、部位名）；修复英文文案被汉化表误翻（Clear → 晴天）；面板「收起」改成小 × |
 | v1.0.0 | 首个正式版：原生对话流、表情联动、好感直写、跨启动记忆、上下文压缩、精灵包感知、天气联动 |
 
