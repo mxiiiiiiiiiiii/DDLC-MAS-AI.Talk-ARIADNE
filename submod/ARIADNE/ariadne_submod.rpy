@@ -8,7 +8,7 @@ init 5 python:
         ariadne_submod = store.mas_submod_utils.Submod(
             name="Ariadne",
             author="Muxi1111",
-            version="1.0.0",
+            version="1.0.2",
             coauthors=[],
             description=u"用你自己的 API（DeepSeek / OpenAI / Ollama 等）在 MAS 里和莫妮卡聊天：原生对话、表情联动、好感联动、本地记忆与上下文压缩。",
         )
