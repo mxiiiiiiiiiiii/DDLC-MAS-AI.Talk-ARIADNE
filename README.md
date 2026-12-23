@@ -1,3 +1,10 @@
+<p align="center">
+<img alt="release" src="https://img.shields.io/badge/release-v1.0.2-0f6b3f">
+<img alt="license" src="https://img.shields.io/badge/License-MIT-5a9e28">
+<img alt="MAS" src="https://img.shields.io/badge/MAS-0.12.x-E8608F">
+<img alt="Ren'Py" src="https://img.shields.io/badge/Ren%27Py-6.99-E07A2F">
+</p>
+
 <p align="right"><a href="#english">English</a> · <a href="#中文">中文</a></p>
 
 <a id="english"></a>
@@ -342,6 +349,7 @@ submod/ARIADNE/     the submod itself (copy into game/Submods/)
 assets/             multi-size icons (ico / png)
 _tools/             one-off developer scripts (asset generation, packaging, save reading, release)
 dist/               built release packages
+LICENSE             MIT license text + third-party notes
 ```
 
 ## License
@@ -350,7 +358,8 @@ dist/               built release packages
 - Follows the [Team Salvato IP Guidelines](https://teamsalvato.com/ip-guidelines): permanently free,
   no original assets hosted.
 - Contains no DDLC game files and no original art or audio.
-- Code released under MIT; all rights to DDLC and MAS remain with their respective owners.
+- Code released under MIT (full text in [LICENSE](LICENSE)); all rights to DDLC and MAS remain with
+  their respective owners.
 
 ---
 
@@ -647,6 +656,7 @@ submod/ARIADNE/     子模组本体（拷进 game/Submods/）
 assets/             多尺寸图标（ico / png）
 _tools/             开发期一次性脚本（生成素材、打包、读存档、发布等）
 dist/               打好的发布包
+LICENSE             MIT 许可全文 + 第三方声明
 ```
 
 ## 授权
@@ -654,4 +664,4 @@ dist/               打好的发布包
 - 非官方第三方作品，与 Team Salvato、Monika After Story 团队无隶属关系。
 - 遵循 [Team Salvato IP Guidelines](https://teamsalvato.com/ip-guidelines)：永久免费、不托管原作资源。
 - 不含 DDLC 游戏本体与任何原版美术、音频资源。
-- 代码以 MIT 发布；DDLC 与 MAS 的一切权利归其各自权利人。
+- 代码以 MIT 发布（全文见 [LICENSE](LICENSE)）；DDLC 与 MAS 的一切权利归其各自权利人。
