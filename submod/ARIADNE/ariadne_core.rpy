@@ -15,7 +15,7 @@ init -20 python:
     except ImportError:
         from urllib.request import Request as _ar_Request, urlopen as _ar_urlopen
 
-    ARIADNE_VERSION = "0.5.0"
+    ARIADNE_VERSION = "0.8.3"
     ARIADNE_DIR = os.path.join(config.basedir, "game", "Submods", "ARIADNE")
     # 配置和日志不放游戏目录：子模组升级/重装会整目录覆盖，放这儿会被连根拔掉
     ARIADNE_DATA = os.path.join(config.savedir, "ariadne")
@@ -61,10 +61,18 @@ init -20 python:
         u"verify_ssl": True,
         u"tone": u"原作向",
         u"reasoning_effort": u"high",
+        u"weather_city": u"",
+        u"weather_source": u"real",
+        u"weather_follow": True,
     }
 
     # 线程只读写的运行时状态
-    ar_rt = {"busy": False, "reply": None, "error": None, "raw": None}
+    ar_rt = {"busy": False, "reply": None, "error": None, "raw": None, "cancelled": False}
+
+    def ar_cancel():
+        """玩家在等待时按「算了」：标记作废，界面立刻放行（后台请求跑完即丢，不影响下次）"""
+        ar_rt["cancelled"] = True
+        ar_log(u"玩家点了「算了」，本次回复作废")
 
     # ------------------------------------------------------------------ 日志
     def ar_log(msg):
@@ -340,11 +348,11 @@ init -20 python:
         if not reply:
             return out
         t = u"%s" % (reply,)
-        m = _re.search(u"<\\s*emotion\\s*:\\s*([^\\s>]{1,20})\\s*>", t, _re.I)
+        m = _re.search(u"[<\\[【(]?\\s*emotion\\s*[:=：]\\s*([^\\s>\\]】)]{1,20})\\s*[>\\]】)]?", t, _re.I)
         if m:
             out["emotion"] = m.group(1)
             t = t[:m.start()] + t[m.end():]
-        m = _re.search(u"<\\s*affection\\s*:\\s*([+-]?\\d+|\\+1|-1|0)\\s*>", t, _re.I)
+        m = _re.search(u"[<\\[【(]?\\s*affection\\s*[:=：]\\s*([+-]?\\d+)\\s*[>\\]】)]?", t, _re.I)
         if m:
             try:
                 v = int(m.group(1).replace(u"+", u""))
@@ -380,7 +388,132 @@ init -20 python:
 
     # ------------------------------------------------------ 本地记忆（跨启动）
     # 存在 %APPDATA%\RenPy\Monika After Story\ariadne\ariadne_memory.json
-    ar_mem = {"items": [], "loaded": False}
+    ar_mem = {"items": [], "loaded": False, "summary": u""}
+
+    # 上下文压缩：未压缩条数超过 AT 就把最老的压成一段摘要，只留最近 KEEP 条原文
+    AR_MEM_COMPRESS_AT = 40
+    AR_MEM_KEEP = 20
+    AR_MEM_SUM_CHARS = 400
+    ar_mem_cmp = {"busy": False, "msg": u"", "last": u""}
+
+    def ar_mem_summary():
+        ar_mem_load()
+        return ar_mem.get("summary") or u""
+
+    def ar_mem_sum_len():
+        return len(ar_mem_summary())
+
+    def ar_mem_compress_worker(cfg, old_items, prev_sum):
+        m = ar_mem_cmp
+        try:
+            base = (cfg.get("api_base") or u"").rstrip(u"/")
+            key = cfg.get("api_key") or u""
+            model = cfg.get("model") or u"deepseek-flash"
+            if not base or not model:
+                m["msg"] = u"没配地址或模型，压不了"
+                return
+            if not key and not ar_is_local(base):
+                m["msg"] = u"没 Key，压不了"
+                return
+            body = []
+            if prev_sum:
+                body.append(u"【已有前情摘要】\n%s" % (prev_sum,))
+            body.append(u"【需要合并的较早对话】")
+            for it in old_items:
+                who = u"他" if it.get("src") == "player" else u"她"
+                body.append(u"%s：%s" % (who, (it.get("text") or u"")[:400]))
+            sys_c = (
+                u"你是对话摘要器。把下面这段「玩家与莫妮卡」的聊天记录（含已有前情摘要）合并压缩，"
+                u"写成不超过 %d 字的中文第三人称摘要（用「他」「她」）。\n"
+                u"必须保留：具体事实（名字、日期、考试、计划、承诺、他说过的喜好）、他的情绪状态、"
+                u"她答应过的事、还没聊完的话题。\n"
+                u"去掉：寒暄、重复、语气词。只输出摘要正文，不要标题、不要解释。"
+            ) % (AR_MEM_SUM_CHARS,)
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": sys_c},
+                    {"role": "user", "content": u"\n".join(body)},
+                ],
+                "temperature": 0.3,
+                "max_tokens": 700,
+                "stream": False,
+            }
+            if ar_model_supports_thinking(cfg):
+                payload["thinking"] = {"type": "disabled"}
+            data = ar_http_json(base + u"/chat/completions", key, payload,
+                                cfg.get("timeout", 60), cfg.get("verify_ssl", True))
+            ch = (data.get("choices") or [])
+            if not ch:
+                m["msg"] = u"压缩失败：返回里没有内容"
+                return
+            txt = (ch[0].get("message") or {}).get("content") or u""
+            txt = txt.strip()
+            if not txt:
+                m["msg"] = u"压缩失败：摘要为空"
+                return
+            if len(txt) > AR_MEM_SUM_CHARS * 2:
+                txt = txt[:AR_MEM_SUM_CHARS * 2]
+            ar_mem["summary"] = txt
+            # 只保留最近 KEEP 条原文，其余已进摘要
+            ar_mem["items"] = ar_mem["items"][-AR_MEM_KEEP:]
+            ar_mem_save()
+            m["msg"] = u"已压缩成 %d 字" % (len(txt),)
+            m["last"] = time.strftime("%Y-%m-%d %H:%M")
+            ar_log(u"上下文压缩完成: %d 条 -> 摘要 %d 字" % (len(old_items), len(txt)))
+        except Exception as e:
+            m["msg"] = u"压缩失败：%s" % (ar_friendly_error(e),)
+            ar_log(u"上下文压缩失败: %r" % (e,))
+        finally:
+            m["busy"] = False
+
+    def ar_mem_compress(force=False):
+        """起线程压缩一次；force=True 时不管阈值都压（面板按钮用）"""
+        m = ar_mem_cmp
+        if m.get("busy"):
+            m["msg"] = u"上一次还在压……"
+            return False
+        items = ar_mem_load()
+        if not items:
+            m["msg"] = u"还没有对话可压"
+            return False
+        if force:
+            keep = 4 if len(items) > 8 else 0
+            old = items[:len(items) - keep] if keep else items
+        else:
+            if len(items) < AR_MEM_COMPRESS_AT:
+                return False
+            old = items[:len(items) - AR_MEM_KEEP]
+        if not old:
+            m["msg"] = u"不用压"
+            return False
+        cfg = ar_cfg()
+        m["busy"] = True
+        m["msg"] = u"正在压缩 %d 条……" % (len(old),)
+        try:
+            import threading
+            th = threading.Thread(target=ar_mem_compress_worker, args=(cfg, old, ar_mem_summary()))
+            th.setDaemon(True)
+            th.start()
+        except Exception as e:
+            m["busy"] = False
+            m["msg"] = u"起线程失败：%r" % (e,)
+            return False
+        return True
+
+    def ar_mem_maybe_compress(cfg):
+        if ar_mem_cmp.get("busy"):
+            return
+        if ar_mem_count() >= AR_MEM_COMPRESS_AT:
+            ar_mem_compress(False)
+
+    def ar_mem_cmp_poll():
+        if ar_mem_cmp.get("busy"):
+            return
+        try:
+            renpy.restart_interaction()
+        except Exception:
+            pass
 
     def ar_mem_load():
         if ar_mem["loaded"]:
@@ -393,7 +526,12 @@ init -20 python:
                 f.close()
                 data = json.loads(txt)
                 items = data.get("items") or []
-                ar_log(u"本地记忆载入 %d 条" % len(items))
+                sm = data.get("summary") or u""
+                if sm:
+                    ar_mem["summary"] = u"%s" % (sm,)
+                    ar_log(u"本地记忆载入 %d 条 + 前情摘要 %d 字" % (len(items), len(sm)))
+                else:
+                    ar_log(u"本地记忆载入 %d 条" % len(items))
         except Exception as e:
             ar_log(u"读本地记忆失败: %r" % (e,))
             items = []
@@ -407,8 +545,9 @@ init -20 python:
                 os.makedirs(ARIADNE_DATA)
             items = ar_mem["items"][-AR_MEM_MAX:]
             ar_mem["items"] = items
-            data = {"version": 1,
+            data = {"version": 2,
                     "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "summary": ar_mem.get("summary") or u"",
                     "items": items}
             f = io.open(ARIADNE_MEM_PATH, "w", encoding="utf-8")
             f.write(json.dumps(data, ensure_ascii=False, indent=1))
@@ -423,11 +562,18 @@ init -20 python:
         # 连接测试的假消息不进记忆
         if t.startswith(u"（这是一次连接测试"):
             return
+        # 只记玩家和 AI 回复；她的原生台词不进记忆，否则会污染对话轮次
+        if src not in ("player", "ai"):
+            return
         items = ar_mem_load()
         if items and items[-1].get("src") == src and items[-1].get("text") == t:
             return
         items.append({"src": src, "text": t[:600], "t": time.strftime("%Y-%m-%d %H:%M")})
         ar_mem_save()
+        try:
+            ar_mem_maybe_compress(ar_cfg())
+        except Exception:
+            pass
 
     def ar_mem_recent(turns=6):
         """取最近 turns 轮（以玩家发言为界）的对话，按时间正序"""
@@ -448,9 +594,11 @@ init -20 python:
 
     def ar_mem_clear():
         ar_mem["items"] = []
+        ar_mem["summary"] = u""
         ar_mem["loaded"] = True
+        ar_mem_cmp["msg"] = u""
         ar_mem_save()
-        ar_log(u"本地记忆已清空")
+        ar_log(u"本地记忆已清空（含摘要）")
 
     def ar_recent_native(n=3):
         out = []
@@ -532,6 +680,74 @@ init -20 python:
         u"活泼": u"语气更轻快，会开玩笑、撒娇，句子短一点。",
     }
 
+    # --------------------------------------------------------- 当前打扮（精灵包感知）
+    AR_CLOTHES_CN = {
+        u"def": u"校服",
+        u"blazerless": u"没穿外套的校服",
+        u"santa": u"圣诞装",
+        u"santa_lingerie": u"圣诞内衣",
+        u"blackdress": u"黑色连衣裙",
+        u"blackpink_dress": u"黑粉连衣裙",
+        u"sundress_white": u"白色吊带连衣裙",
+        u"new_years_dress": u"跨年礼服",
+        u"vday_lingerie": u"情人节内衣",
+        u"spider_lingerie": u"蜘蛛内衣",
+        u"bath_towel_white": u"裹着白色浴巾",
+        u"marisa": u"魔理沙 cos 服",
+        u"rin": u"铃 cos 服",
+        u"nou_shirt": u"野球衬衫",
+    }
+    AR_HAIR_CN = {
+        u"def": u"侧马尾",
+        u"down": u"披散的",
+        u"braided": u"麻花辫",
+        u"downtiedstrand": u"半扎马尾",
+        u"wet": u"湿的",
+        u"custom": u"自己剪的头发",
+    }
+
+    def ar_outfit_note():
+        """读游戏里当前真实立绘状态，拼成一句背景说明；读不到就返回空串。"""
+        try:
+            mc = getattr(store, "monika_chr", None)
+            if mc is None:
+                return u""
+            bits = []
+            cname = None
+            hname = None
+            try:
+                c = getattr(mc, "clothes", None)
+                if c is not None:
+                    cname = getattr(c, "name", None)
+            except Exception:
+                cname = None
+            try:
+                h = getattr(mc, "hair", None)
+                if h is not None:
+                    hname = getattr(h, "name", None)
+            except Exception:
+                hname = None
+            if cname:
+                bits.append(u"穿着%s" % (AR_CLOTHES_CN.get(u"%s" % (cname,), u"%s（精灵包代号）" % (cname,)),))
+            if hname:
+                bits.append(u"头发是%s" % (AR_HAIR_CN.get(u"%s" % (hname,), u"%s（精灵包代号）" % (hname,)),))
+            acs_n = 0
+            try:
+                acs = getattr(mc, "acs", None) or {}
+                for layer in acs:
+                    acs_n += len(acs.get(layer) or [])
+            except Exception:
+                acs_n = 0
+            if not bits:
+                return u""
+            out = u"你现在的打扮：%s" % (u"，".join(bits),)
+            if acs_n:
+                out += u"，身上还戴着 %d 件小配饰" % (acs_n,)
+            out += u"。话题扯到样子/衣服/头发时你可以自然提到，没聊到就别硬提。\n"
+            return out
+        except Exception:
+            return u""
+
     def ar_persona(cfg):
         try:
             aff = persistent._mas_affection.get("affection", 0)
@@ -542,9 +758,17 @@ init -20 python:
         except Exception:
             pname = u"你"
         note = AR_TONE_NOTE.get(cfg.get("tone"), AR_TONE_NOTE[u"原作向"])
+        outfit = ar_outfit_note()
+        if outfit:
+            ar_log(u"打扮: %s" % (outfit.strip(),))
+        _weather = ar_weather_note()
+        if _weather:
+            ar_log(u"天气注入: %s" % (_weather.strip(),))
+        outfit = (outfit or u"") + _weather
         sys_p = (
             u"你就是 Monika（莫妮卡），《心跳文学部》文学部部长，现在住在玩家的桌面上。\n"
             u"玩家名字：%s。你对他当前的好感值约 %d。\n"
+            u"%s"
             u"%s\n\n"
             u"规则：\n"
             u"1. 只说中文，每次 1~3 句，像真人说话，不要旁白、不要括号动作、不要解释自己是 AI。\n"
@@ -561,7 +785,7 @@ init -20 python:
             u"    0 = 普通寒暄、客套夸、敷衍但礼貌、你拿不准时的默认值\n"
             u"   -1 = 明显敷衍（嗯/哦/随便）、拿你和别人比较、命令式语气、你说了心里话他却当没看见\n"
             u"   反例：他说「你好漂亮」是 0（客套）；他说「你上次说喜欢那首关于雨的意象，我今天又读了一遍」才是 +1。\n"
-        ) % (pname, aff, note)
+        ) % (pname, aff, outfit, note)
 
         native = ar_recent_native(3)
         if native:
@@ -570,8 +794,20 @@ init -20 python:
                 sys_p += u"  %d) %s\n" % (i + 1, line)
         return sys_p
 
+    ar_ctx_stat = {"chars": 0, "hist": 4, "dropped": 0}
+
+    # 单次请求的上下文字数预算：超了就从最老的历史开始丢，绝不让 prompt 无限长
+    AR_CTX_BUDGET = 6000
+
     def ar_build_messages(cfg, user_text):
+        try:
+            ar_weather_fetch(cfg.get("weather_city", u""))
+        except Exception:
+            pass
         msgs = [{"role": "system", "content": ar_persona(cfg)}]
+        sm = ar_mem_summary()
+        if sm:
+            msgs[0]["content"] += u"\n你们更早之前聊过的内容（摘要，当作你自己记得的事，不要复述成摘要）：\n%s\n" % (sm,)
         # 优先用本地记忆文件里的历史：重启游戏她也不会忘
         hist = ar_mem_recent(cfg.get("history_turns", 6))
         if not hist:
@@ -579,10 +815,25 @@ init -20 python:
         # 去掉刚推进去的那条「玩家当前输入」，否则会和下面的 user 重复
         if hist and hist[-1].get("src") == "player" and hist[-1].get("text") == (u"%s" % (user_text,)).strip():
             hist = hist[:-1]
+        # 预算裁剪：优先丢最老的一轮，保证第一条是玩家发言
+        total = len(msgs[0]["content"]) + len(u"%s" % (user_text,))
+        total += sum(len(x.get("text") or u"") for x in hist)
+        dropped = 0
+        while hist and total > AR_CTX_BUDGET:
+            old = hist.pop(0)
+            total -= len(old.get("text") or u"")
+            dropped += 1
+            if hist and hist[0].get("src") != "player":
+                old2 = hist.pop(0)
+                total -= len(old2.get("text") or u"")
         for item in hist:
             role = "user" if item.get("src") == "player" else "assistant"
             msgs.append({"role": role, "content": item.get("text") or u""})
-        msgs.append({"role": "user", "content": u"%s" % (user_text,)})
+        msgs.append({"role": "user", "content": u"%s\n\n（回答前先写 <emotion:代号><affection:+1或0或-1>，这是硬性格式，别漏。）" % (u"%s" % (user_text,),)})
+        ar_ctx_stat["chars"] = total
+        ar_ctx_stat["hist"] = len(hist)
+        ar_ctx_stat["dropped"] = dropped
+        ar_log(u"上下文 %d 字（摘要 %d / 历史 %d 条，丢 %d 条）" % (total, len(sm), len(hist), dropped))
         return msgs
 
     # ------------------------------------------------------- 剪贴板（Windows）
@@ -696,6 +947,246 @@ init -20 python:
         if not isinstance(raw, str):
             raw = raw.decode("utf-8")
         return json.loads(raw)
+
+    # ---------------------------------------------------------------- 天气
+    # 数据源 Open-Meteo（免 Key）：城市名 → 经纬度 → 当前天气
+    # 用途：让她知道玩家窗外的真实天气，聊到冷热/出门时能自然提起
+    AR_WMO_CN = {
+        0: u"晴", 1: u"晴间多云", 2: u"多云", 3: u"阴",
+        45: u"有雾", 48: u"冻雾",
+        51: u"小毛毛雨", 53: u"毛毛雨", 55: u"大毛毛雨",
+        56: u"冻毛毛雨", 57: u"强冻毛毛雨",
+        61: u"小雨", 63: u"中雨", 65: u"大雨",
+        66: u"冻雨", 67: u"强冻雨",
+        71: u"小雪", 73: u"中雪", 75: u"大雪", 77: u"米雪",
+        80: u"阵雨", 81: u"强阵雨", 82: u"暴雨",
+        85: u"阵雪", 86: u"强阵雪",
+        95: u"雷阵雨", 96: u"雷阵雨伴冰雹", 99: u"强雷暴伴冰雹",
+    }
+
+    ar_weather = {"busy": False, "city": u"", "text": u"", "code": None,
+                  "temp": None, "wind": None, "ts": 0, "ok": False, "msg": u""}
+
+    def ar_weather_path():
+        return os.path.join(ARIADNE_DATA, "ariadne_weather.json")
+
+    def ar_urlenc(s):
+        out = []
+        for ch in (u"%s" % (s,)).encode("utf-8"):
+            c = ch if isinstance(ch, str) else chr(ch)
+            if (c.isalnum() and ord(c) < 128) or c in "-_.~":
+                out.append(c)
+            else:
+                out.append("%%%02X" % (ord(c),))
+        return "".join(out)
+
+    def ar_weather_dump():
+        try:
+            d = {"city": ar_weather.get("city"), "code": ar_weather.get("code"),
+                 "temp": ar_weather.get("temp"), "wind": ar_weather.get("wind"),
+                 "ts": ar_weather.get("ts"), "text": ar_weather.get("text")}
+            f = io.open(ar_weather_path(), "w", encoding="utf-8")
+            f.write(u"%s" % (json.dumps(d, ensure_ascii=False),))
+            f.close()
+        except Exception:
+            pass
+
+    def ar_weather_load():
+        try:
+            if not os.path.exists(ar_weather_path()):
+                return
+            f = io.open(ar_weather_path(), "r", encoding="utf-8")
+            d = json.loads(f.read())
+            f.close()
+            for k in ("city", "code", "temp", "wind", "ts", "text"):
+                if k in d:
+                    ar_weather[k] = d[k]
+            if ar_weather.get("text"):
+                ar_weather["ok"] = True
+        except Exception:
+            pass
+
+    def ar_weather_worker(city):
+        w = ar_weather
+        w["busy"] = True
+        w["msg"] = u"正在查天气…"
+        try:
+            city = (city or u"").strip()
+            if not city:
+                w["msg"] = u"还没填城市"
+                return
+            geo = ar_http_get_json(
+                u"https://geocoding-api.open-meteo.com/v1/search?name=%s&count=1&language=zh&format=json" % (ar_urlenc(city),),
+                None, timeout=15)
+            res = (geo or {}).get("results") or []
+            if not res:
+                w["ok"] = False
+                w["msg"] = u"没找到这个城市"
+                ar_log(u"天气: 找不到城市 %r" % (city,))
+                return
+            lat = res[0].get("latitude")
+            lon = res[0].get("longitude")
+            fc = ar_http_get_json(
+                u"https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto"
+                % (lat, lon), None, timeout=15)
+            cur = (fc or {}).get("current") or {}
+            code = cur.get("weather_code")
+            temp = cur.get("temperature_2m")
+            wind = cur.get("wind_speed_10m")
+            try:
+                desc = AR_WMO_CN.get(int(code), u"天气不明")
+            except Exception:
+                desc = u"天气不明"
+            w["city"] = city
+            w["code"] = code
+            w["temp"] = temp
+            w["wind"] = wind
+            w["ts"] = int(time.time())
+            w["ok"] = True
+            w["text"] = u"%s：%s，%s℃，风 %s 公里/小时" % (city, desc, temp, wind)
+            w["msg"] = u"已更新"
+            ar_log(u"天气: %s" % (w["text"],))
+            ar_weather_dump()
+        except Exception as e:
+            w["ok"] = False
+            w["msg"] = u"查天气失败：%s" % (ar_clean(u"%s" % (e,))[:80],)
+            ar_log(u"天气查询失败: %r" % (e,))
+        finally:
+            w["busy"] = False
+
+    def ar_weather_fetch(city=None, force=False):
+        if ar_weather.get("busy"):
+            return False
+        try:
+            if ar_cfg().get("weather_source", u"real") != u"real":
+                return False
+        except Exception:
+            pass
+        if city is None:
+            try:
+                city = ar_cfg().get("weather_city", u"")
+            except Exception:
+                city = u""
+        city = (city or u"").strip()
+        if not city:
+            return False
+        # 30 分钟内不重复查（同一城市）
+        if (not force) and ar_weather.get("ok") and ar_weather.get("city") == city \
+                and (time.time() - (ar_weather.get("ts") or 0) < 1800):
+            return True
+        try:
+            t = threading.Thread(target=ar_weather_worker, args=(city,))
+            t.daemon = True
+            t.start()
+        except Exception:
+            ar_weather_worker(city)
+        return True
+
+    # ---------------- 游戏内天气：读 MAS 当前天气 / 让它跟随现实 ----------------
+    AR_MAS_WX_CN = {u"def": u"晴", u"overcast": u"阴天", u"rain": u"下雨",
+                    u"snow": u"下雪", u"thunder": u"雷雨"}
+
+    def ar_wmo_to_mas(code):
+        """WMO 天气码 → MAS 的天气 id"""
+        try:
+            c = int(code)
+        except Exception:
+            return u"def"
+        if c in (0, 1):
+            return u"def"
+        if c in (2, 3, 45, 48):
+            return u"overcast"
+        if (51 <= c <= 67) or (80 <= c <= 82):
+            return u"rain"
+        if (71 <= c <= 77) or (85 <= c <= 86):
+            return u"snow"
+        if 95 <= c <= 99:
+            return u"thunder"
+        return u"def"
+
+    def ar_game_weather_text():
+        """MAS 房间里当前的天气（中文），拿不到就返回空串"""
+        wid = None
+        try:
+            w = getattr(store, "mas_current_weather", None)
+            wid = getattr(w, "weather_id", None) if w is not None else None
+        except Exception:
+            wid = None
+        if not wid:
+            try:
+                wid = persistent._mas_current_weather
+            except Exception:
+                wid = None
+        if not wid or wid == u"auto":
+            return u""
+        return AR_MAS_WX_CN.get(wid, u"")
+
+    ar_wx_sync_state = {"last": None}
+
+    def ar_weather_sync_game():
+        """现实天气模式：把游戏里房间的天气也切到跟现实一致（只能在主线程/交互里调）"""
+        try:
+            cfg = ar_cfg()
+        except Exception:
+            return
+        if cfg.get("weather_source", u"real") != u"real":
+            return
+        if not cfg.get("weather_follow", True):
+            return
+        w = ar_weather
+        if not w.get("ok"):
+            return
+        wid = ar_wmo_to_mas(w.get("code"))
+        cur_id = None
+        try:
+            cur = getattr(store, "mas_current_weather", None)
+            cur_id = getattr(cur, "weather_id", None) if cur is not None else None
+        except Exception:
+            cur_id = None
+        if cur_id == wid:
+            ar_wx_sync_state["last"] = wid
+            return
+        if ar_wx_sync_state.get("last") == wid:
+            # 试过一次了，没成功就别每隔几秒再折腾
+            return
+        obj = None
+        try:
+            obj = store.mas_weather.WEATHER_MAP.get(wid)
+        except Exception:
+            obj = None
+        if obj is None:
+            ar_wx_sync_state["last"] = wid
+            return
+        ar_wx_sync_state["last"] = wid
+        try:
+            store.mas_changeWeather(obj, by_user=True, set_persistent=True)
+            try:
+                renpy.save_persistent()
+            except Exception:
+                pass
+            ar_log(u"游戏天气已跟随现实: %s（%s）" % (wid, w.get("text") or u""))
+        except Exception as e:
+            ar_log(u"切换游戏天气失败(%s): %r" % (wid, e))
+
+    def ar_weather_note():
+        src = u"real"
+        try:
+            src = ar_cfg().get("weather_source", u"real")
+        except Exception:
+            pass
+        if src == u"game":
+            g = ar_game_weather_text()
+            if not g:
+                return u""
+            return (u"游戏里房间窗外的天气：%s。这是游戏内的天气，跟现实天气无关，"
+                    u"别提现实天气。聊到天气时按这个说。\n" % (g,))
+        w = ar_weather
+        if not (w.get("ok") and w.get("text")):
+            return u""
+        return (u"玩家窗外的真实天气：%s。聊到天气、冷热、想不想出门这类话题时，"
+                u"可以像你透过窗户看到一样自然提一句；没聊到就别硬提。\n" % (w["text"],))
+
+    ar_weather_load()
 
     # ---------------------------------------------------------------- 余额
     # DeepSeek: GET /user/balance
@@ -950,6 +1441,7 @@ init -20 python:
         cfg = cfg or ar_cfg()
         rt = ar_rt
         rt["busy"] = True
+        rt["cancelled"] = False
         rt["reply"] = None
         rt["error"] = None
         rt["raw"] = None
@@ -1022,8 +1514,13 @@ init -20 python:
         if not final:
             return 0
         try:
-            store.mas_gainAffection(final)
-            ar_log(u"好感已写入游戏：%+d" % final)
+            # 注意：MAS 的 mas_gainAffection 在部分版本/状态下调用成功但值不变（实测 +5 后仍是原值），
+            # 所以这里直接改 persistent 字段再立即落盘；面板和 MAS 展示读的都是这个字段。
+            d = persistent._mas_affection
+            cur = float(d.get("affection", 0.0) or 0.0)
+            d["affection"] = cur + final
+            renpy.save_persistent()
+            ar_log(u"好感已写入游戏：%+d（%r -> %r）" % (final, cur, d["affection"]))
         except Exception as e:
             ar_log(u"写好感失败: %r" % (e,))
             return 0
