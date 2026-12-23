@@ -1,0 +1,16 @@
+# 配置、日志、内存文件一律不进仓库
+ariadne_config.json
+ariadne_memory.json
+*.log
+errors.txt
+traceback.txt
+log.txt
+_tools/frames/
+_tools/panel_check*.png
+_tools/corner*.png
+_tools/head.png
+_tools/models_row.png
+_tools/status_v07.png
+_tools/mem_clear.png
+__pycache__/
+*.pyc
