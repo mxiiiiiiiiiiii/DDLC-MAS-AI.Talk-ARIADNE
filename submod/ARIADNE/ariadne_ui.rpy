@@ -51,6 +51,31 @@ init 5 python:
         ar_log(u"注册 AI 话题失败: %r" % (_e2,))
 
 
+# 她主动提起以前聊过的事：注册成 MAS 的 random topic，由游戏自己的随机话题池调度，
+# 不另外起 timer 抢话。冷却在 label 里判断，太频繁会显得她在念记忆文件。
+init 6 python:
+    try:
+        _ar_have_recall = False
+        for _e in persistent.event_database:
+            if getattr(_e, "eventlabel", None) == "ariadne_recall":
+                _ar_have_recall = True
+        if not _ar_have_recall:
+            addEvent(Event(
+                persistent.event_database,
+                eventlabel="ariadne_recall",
+                category=["Other"],
+                prompt=ar_t(u"她主动提起以前聊过的事", u"She brings up something you talked about"),
+                random=True,
+                pool=True,
+                unlocked=True,
+            ))
+            ar_log(u"已注册主动话题 ariadne_recall")
+        else:
+            ar_log(u"主动话题已存在，跳过注册")
+    except Exception as _e4:
+        ar_log(u"注册主动话题失败（不影响聊天）: %r" % (_e4,))
+
+
 # 主题菜单里只留「和莫妮卡聊天（AI）」一条。
 # 设置、状态都搬进 F8 叠加面板了，这两条如果还留在 event_database 里会显示成死条目。
 init 12 python:
@@ -155,6 +180,43 @@ label ariadne_chat_input:
             $ renpy.say(m, ar_t(u"……你真的有在听我说话吗。", u"...Are you actually listening to me?"))
 
     jump ariadne_chat_input
+
+
+# ============================================================ 主动开口（一条随机话题）
+# 走 MAS 自己的随机话题调度，不在外面抢话。任一条件不满足就安静地 return，
+# 玩家不会看到"她本来想说什么但没说出来"这种尴尬。
+label ariadne_recall:
+    $ _ar_cfg = ar_cfg()
+    if not ar_configured(_ar_cfg):
+        return
+    if not ar_recall_ready():
+        return
+
+    python:
+        _ar_dir = ar_recall_prompt()
+        ar_start(_ar_dir, _ar_cfg, False)
+    show screen ariadne_typing
+    while ar_rt["busy"] and not ar_rt.get("cancelled"):
+        pause 0.1
+    hide screen ariadne_typing
+
+    if ar_rt.get("cancelled") or ar_rt["error"]:
+        $ ar_log(u"主动话题这次没成，静默跳过")
+        return
+
+    $ _ar_pr = ar_parse(ar_rt["reply"], _ar_cfg.get("max_reply_chars", 260))
+    if not _ar_pr["text"]:
+        return
+
+    if _ar_cfg.get("auto_emotion", True):
+        $ ar_show_emo(_ar_pr["emotion"] or ar_guess_emo(_ar_pr["text"]))
+
+    $ ar_ctx["ai_speaking"] = True
+    $ renpy.say(m, ar_clean(_ar_pr["text"]))
+    $ ar_ctx["ai_speaking"] = False
+    $ ar_push("ai", _ar_pr["text"])
+    $ ar_recall_mark()
+    return
 
 
 # ============================================================ 设置页
