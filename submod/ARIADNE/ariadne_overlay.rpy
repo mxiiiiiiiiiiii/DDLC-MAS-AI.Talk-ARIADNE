@@ -1,0 +1,126 @@
+# ARIADNE · 设置叠加层（面板）
+# 说明：聊天走原生对话（见 ariadne_ui.rpy 的 ariadne_chat），不进这里。
+# 这个面板只负责「配置 + 状态」，按 F8 或点右下角角标呼出，盖在游戏画面上直接点，
+# 不用再一层层走「服务商 → 模型 → Key → 语气」的问答菜单。
+
+init -18 python:
+    ar_open = False
+    ar_ptab = u"conn"
+    ar_f_base = u""
+    ar_f_model = u""
+    ar_f_key = u""
+    ar_test_msg = u""
+    ar_edit = None
+
+    def ar_panel_load():
+        """打开面板时把配置读进三个输入框变量"""
+        global ar_edit, ar_f_base, ar_f_model, ar_f_key, ar_test_msg
+        ar_edit = ar_cfg()
+        ar_f_base = ar_edit.get("api_base") or u""
+        ar_f_model = ar_edit.get("model") or u""
+        ar_f_key = ar_edit.get("api_key") or u""
+        ar_test_msg = u""
+        ar_log(u"面板打开: key_len=%d base=%s model=%s" % (len(ar_f_key), ar_f_base, ar_f_model))
+
+    def ar_panel_toggle():
+        global ar_open
+        ar_open = not ar_open
+        if ar_open:
+            ar_panel_load()
+        renpy.restart_interaction()
+
+    def ar_panel_open():
+        global ar_open
+        if not ar_open:
+            ar_panel_load()
+        ar_open = True
+        renpy.restart_interaction()
+        if not ar_bal.get("text"):
+            ar_balance_refresh()
+
+    def ar_p_apply():
+        """把三个输入框写回配置文件"""
+        if ar_edit is None:
+            ar_panel_load()
+        ar_edit["api_base"] = (ar_f_base or u"").strip().rstrip(u"/")
+        ar_edit["model"] = (ar_f_model or u"").strip()
+        ar_edit["api_key"] = (ar_f_key or u"").strip()
+        ok = ar_cfg_save(ar_edit)
+        global ar_test_msg
+        ar_test_msg = u"已保存。" if ok else u"保存失败，看 ariadne_log.txt。"
+        ar_log(u"面板保存: base=%s model=%s key_len=%d ok=%r" % (ar_edit["api_base"], ar_edit["model"], len(ar_edit["api_key"]), ok))
+        renpy.restart_interaction()
+
+    def ar_p_pick_provider(base, model):
+        """点服务商：立刻填进去并生效"""
+        global ar_f_base, ar_f_model, ar_test_msg
+        ar_f_base = base
+        if model:
+            ar_f_model = model
+        ar_p_apply()
+
+    def ar_p_pick_model(model):
+        global ar_f_model, ar_test_msg
+        ar_f_model = model
+        ar_p_apply()
+
+    def ar_p_paste_key():
+        global ar_f_key, ar_test_msg
+        t = ar_clipboard()
+        if t:
+            ar_f_key = t
+            ar_p_apply()
+        else:
+            ar_test_msg = u"剪贴板里没读到文本，先复制 Key。"
+            renpy.restart_interaction()
+
+    def ar_p_set(key, value):
+        """改一个非文本项（语气 / 开关）并立刻存"""
+        if ar_edit is None:
+            ar_panel_load()
+        ar_edit[key] = value
+        ar_cfg_save(ar_edit)
+        ar_log(u"面板设置 %s = %r" % (key, value))
+        renpy.restart_interaction()
+
+    def ar_p_test():
+        """在面板里测连接，结果显示在面板上，不打断她的对话"""
+        global ar_test_msg
+        if ar_rt.get("busy"):
+            ar_test_msg = u"上一条请求还在路上……"
+            renpy.restart_interaction()
+            return
+        ar_p_apply()
+        cfg = ar_cfg()
+        if not ar_configured(cfg):
+            ar_test_msg = u"地址 / Key / 模型还有空着的。"
+            renpy.restart_interaction()
+            return
+        ar_test_msg = u"正在连……"
+        ar_start(u"（这是一次连接测试，请用一句话跟我打个招呼）", cfg)
+        renpy.restart_interaction()
+
+    def ar_p_poll():
+        """面板计时器：把测试结果搬到面板文字上"""
+        global ar_test_msg
+        if not ar_test_msg or ar_test_msg != u"正在连……":
+            return
+        if ar_rt.get("busy"):
+            return
+        if ar_rt.get("error"):
+            ar_test_msg = ar_clean(ar_rt.get("error"))[:300]
+        else:
+            p = ar_parse(ar_rt.get("reply"), 120)
+            if p["emotion"]:
+                try:
+                    ar_show_emo(p["emotion"])
+                except Exception:
+                    pass
+            ar_test_msg = u"通了。她说：" + p["text"]
+        renpy.restart_interaction()
+
+
+init 11 python:
+    if "ariadne_panel" not in config.overlay_screens:
+        config.overlay_screens.append("ariadne_panel")
+
