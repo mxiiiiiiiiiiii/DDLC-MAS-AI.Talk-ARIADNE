@@ -2,6 +2,24 @@
 # 页面一：设置（地址 / Key / 模型 / 语气 / 开关）
 # 页面二：她的状态（好感、今日对话、最近情绪）
 
+# 等模型回复时的提示，不然几秒钟像卡死
+transform ar_wait_dots:
+    alpha 0.45
+    linear 0.55 alpha 1.0
+    linear 0.55 alpha 0.45
+    repeat
+
+screen ariadne_typing():
+    zorder 110
+    text "她正在打字……":
+        style "ar_text"
+        size 24
+        color "#FFFFFF"
+        outlines [(3, "#C9457A", 0, 0)]
+        xalign 0.5
+        yalign 0.60
+        at ar_wait_dots
+
 init 5 python:
     addEvent(Event(
         persistent.event_database,
@@ -11,25 +29,40 @@ init 5 python:
         pool=True,
         unlocked=True,
     ))
-    addEvent(Event(
-        persistent.event_database,
-        eventlabel="ariadne_settings",
-        category=["AI", "talk"],
-        prompt="AI 聊天设置",
-        pool=True,
-        unlocked=True,
-    ))
-    addEvent(Event(
-        persistent.event_database,
-        eventlabel="ariadne_status_page",
-        category=["AI", "talk"],
-        prompt="AI 聊天的状态",
-        pool=True,
-        unlocked=True,
-    ))
+
+
+# 主题菜单里只留「和莫妮卡聊天（AI）」一条。
+# 设置、状态都搬进 F8 叠加面板了，这两条如果还留在 event_database 里会显示成死条目。
+init 12 python:
+    def ar_drop_old_events():
+        drop = ("ariadne_settings", "ariadne_status_page")
+        try:
+            n = 0
+            seen = []
+            for e in list(persistent.event_database):
+                try:
+                    lbl = getattr(e, "eventlabel", None)
+                except Exception:
+                    lbl = None
+                try:
+                    pr = getattr(e, "prompt", None)
+                except Exception:
+                    pr = None
+                if (lbl and u"ariadne" in u"%s" % (lbl,)) or (pr and u"AI" in u"%s" % (pr,)):
+                    seen.append(u"%s|%s" % (lbl, pr))
+                if lbl in drop:
+                    persistent.event_database.remove(e)
+                    n += 1
+            ar_log(u"清理旧入口: 移除 %d 条；相关条目=%s" % (n, u" ; ".join(seen)))
+        except Exception as e:
+            ar_log(u"清理旧入口失败: %r" % (e,))
+
+    ar_drop_old_events()
 
 
 # ============================================================ 对话主体
+# 聊天走原生对话：她说话有打字机效果、能进程、能存档记忆
+# 配置/状态在叠加层面板里（ariadne_overlay.rpy，F8 呼出）
 label ariadne_chat:
     $ _ar_cfg = ar_cfg()
     if not ar_configured(_ar_cfg):
@@ -51,8 +84,10 @@ label ariadne_chat_input:
         return
 
     $ ar_start(_ar_text, _ar_cfg)
+    show screen ariadne_typing
     while ar_rt["busy"]:
         pause 0.1
+    hide screen ariadne_typing
 
     if ar_rt["error"]:
         $ _ar_err = ar_clean(ar_rt["error"])
@@ -64,8 +99,8 @@ label ariadne_chat_input:
         $ renpy.say(m, "……我刚才走神了，你再说一遍好不好？")
         jump ariadne_chat_input
 
-    if _ar_cfg.get("auto_emotion", True) and _ar_parsed["emotion"]:
-        $ ar_show_emo(_ar_parsed["emotion"])
+    if _ar_cfg.get("auto_emotion", True):
+        $ ar_show_emo(_ar_parsed["emotion"] or ar_guess_emo(_ar_parsed["text"]))
 
     $ ar_ctx["ai_speaking"] = True
     $ renpy.say(m, ar_clean(_ar_parsed["text"]))
@@ -90,6 +125,7 @@ label ariadne_settings:
 
 label ariadne_settings_menu:
     $ _ar_cfg = ar_cfg()
+    $ ar_log(u"设置菜单打开: key_len=%d base=%s model=%s 文件存在=%r" % (len(_ar_cfg.get("api_key") or u""), _ar_cfg.get("api_base"), _ar_cfg.get("model"), os.path.exists(ARIADNE_CFG_PATH)))
     $ _ar_key_show = (u"已保存（%d 位）" % len(_ar_cfg.get("api_key") or u"")) if _ar_cfg.get("api_key") else u"未填"
     $ _ar_lbl_provider = u"服务商：" + (_ar_cfg.get("api_base") or u"未设置")
     $ _ar_lbl_model = u"模型：" + (_ar_cfg.get("model") or u"未设置")
@@ -105,13 +141,25 @@ label ariadne_settings_menu:
             jump ariadne_settings_menu
 
         "[_ar_lbl_key]":
-            $ _ar_new = renpy.input("粘贴你的 API Key（只存在本机文件里，不会发到别处）：", default=_ar_cfg.get("api_key") or "", length=200).strip()
-            if _ar_new:
-                $ _ar_cfg["api_key"] = _ar_new
-                $ ar_cfg_save(_ar_cfg)
-                $ renpy.say(m, "记下了。")
-            else:
-                $ renpy.say(m, "那先不改。")
+            menu:
+                "从剪贴板读取（推荐）":
+                    $ _ar_new = ar_clipboard()
+                    if _ar_new:
+                        $ _ar_cfg["api_key"] = _ar_new
+                        $ ar_cfg_save(_ar_cfg)
+                        $ renpy.say(m, "读到了，%d 位，已经存好。" % len(_ar_new))
+                    else:
+                        $ renpy.say(m, "剪贴板里没读到文本。先把 Key 复制一下，或者选手动输入。")
+                "手动输入":
+                    $ _ar_new = renpy.input("粘贴你的 API Key（只存在本机文件里，不会发到别处）：", default=_ar_cfg.get("api_key") or "", length=200).strip()
+                    if _ar_new:
+                        $ _ar_cfg["api_key"] = _ar_new
+                        $ ar_cfg_save(_ar_cfg)
+                        $ renpy.say(m, "记下了。")
+                    else:
+                        $ renpy.say(m, "那先不改。")
+                "不改":
+                    pass
             jump ariadne_settings_menu
 
         "[_ar_lbl_tone]":
@@ -127,6 +175,10 @@ label ariadne_settings_menu:
 
         "测试连接":
             call ariadne_test_link
+            jump ariadne_settings_menu
+
+        "当前配置自检":
+            call ariadne_selfcheck
             jump ariadne_settings_menu
 
         "打开她的状态页":
@@ -208,6 +260,34 @@ label ariadne_test_link:
 
 
 # ============================================================ 状态页
+label ariadne_selfcheck:
+    $ _ar_cfg = ar_cfg()
+    python:
+        _ar_lines = []
+        _ar_lines.append(u"配置文件：%s" % ARIADNE_CFG_PATH)
+        _ar_lines.append(u"文件存在：%s" % (u"是" if os.path.exists(ARIADNE_CFG_PATH) else u"否"))
+        try:
+            _ar_size = os.path.getsize(ARIADNE_CFG_PATH)
+        except Exception:
+            _ar_size = -1
+        _ar_lines.append(u"文件大小：%d 字节" % _ar_size)
+        try:
+            _f = io.open(ARIADNE_CFG_PATH, "r", encoding="utf-8")
+            _ar_txt = _f.read()
+            _f.close()
+        except Exception as _e:
+            _ar_txt = u"(读取异常 %r)" % (_e,)
+        _ar_lines.append(u"正文长度：%d" % len(_ar_txt))
+        _ar_lines.append(u"前 70 字：%s" % ar_clean(_ar_txt[:70].replace(u"\n", u" ")))
+        _ar_lines.append(u"含 api_key 字样：%s" % (u"是" if (u"api_key" in _ar_txt) else u"否"))
+        _ar_lines.append(u"读到的 Key 长度：%d" % len(_ar_cfg.get("api_key") or u""))
+        _ar_lines.append(u"地址：%s" % _ar_cfg.get("api_base"))
+        _ar_lines.append(u"模型：%s" % _ar_cfg.get("model"))
+        ar_log(u"自检: " + u" | ".join(_ar_lines))
+    $ renpy.say(m, u"\n".join(_ar_lines))
+    return
+
+
 label ariadne_status_page:
     call screen ariadne_status_screen
     return
