@@ -687,6 +687,9 @@ screen ariadne_memory():
                     spacing 12
                     textbutton ar_t(u"压缩较早的", u"Compress older") action Function(ar_mem_compress, True) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 3
                     textbutton ar_t(u"清空全部", u"Clear all") action Function(ar_mem_clear) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 3
+                    textbutton ar_t(u"导出成 md", u"Export .md") action Function(ar_export_chat) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 3
+                    if ar_export_msg.get("msg"):
+                        text ar_export_msg.get("msg") size 11 color AR_C_MUTE yalign 0.5 xmaximum 420
                     if ar_mem_cmp.get("msg"):
                         text ar_mem_cmp.get("msg") size 11 color AR_C_MUTE yalign 0.5
                     text ar_t(u"共 %d 条" % (len(_mi),), u"%d lines total" % (len(_mi),)) size 11 color AR_C_MUTE yalign 0.5
