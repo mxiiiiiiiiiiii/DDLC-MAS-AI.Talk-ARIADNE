@@ -15,7 +15,7 @@ init -20 python:
     except ImportError:
         from urllib.request import Request as _ar_Request, urlopen as _ar_urlopen
 
-    ARIADNE_VERSION = "0.8.3"
+    ARIADNE_VERSION = "1.0.0"
     ARIADNE_DIR = os.path.join(config.basedir, "game", "Submods", "ARIADNE")
     # 配置和日志不放游戏目录：子模组升级/重装会整目录覆盖，放这儿会被连根拔掉
     ARIADNE_DATA = os.path.join(config.savedir, "ariadne")
