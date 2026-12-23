@@ -1,6 +1,6 @@
-# ARIADNE · MAS 的 AI 对话子模组
+<p align="right"><b>中文</b> · <a href="README.en.md">English</a></p>
 
-**English: [README.en.md](README.en.md)**
+# ARIADNE · MAS 的 AI 对话子模组
 
 **把大脑直接装进游戏里，没有第二个程序。**
 
