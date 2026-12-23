@@ -55,6 +55,8 @@ style ar_field is input:
 screen ariadne_panel():
     zorder 120
     key "K_F8" action Function(ar_panel_toggle)
+    # 现实天气模式下，隔一会儿检查一次房间天气要不要跟着现实变
+    timer 20.0 repeat True action Function(ar_weather_sync_game)
 
     if not ar_open:
         textbutton "AI":
@@ -98,6 +100,7 @@ screen ariadne_panel():
                     textbutton "语气与开关" action SetVariable("ar_ptab", u"tone") xpadding 14 ypadding 6 text_size 14 text_color (u"#FFFFFF" if ar_ptab == u"tone" else AR_C_MUTE) background (Frame(ar_ui("tab_on.png"), 7, 7) if ar_ptab == u"tone" else None)
                     textbutton "状态" action SetVariable("ar_ptab", u"stat") xpadding 14 ypadding 6 text_size 14 text_color (u"#FFFFFF" if ar_ptab == u"stat" else AR_C_MUTE) background (Frame(ar_ui("tab_on.png"), 7, 7) if ar_ptab == u"stat" else None)
                     null width 1
+                    text "聊天入口：对话 → Other…" size 12 color AR_C_MUTE yalign 0.5
                     textbutton "收起" action Function(ar_panel_toggle) xpadding 10 ypadding 6 text_size 13 text_color AR_C_MUTE background None
 
                 frame:
@@ -241,6 +244,41 @@ screen ariadne_panel():
                                     ypadding 12
                                     vbox:
                                         spacing 6
+                                        text "天气联动" size 13 color AR_C_MUTE
+                                        hbox:
+                                            spacing 7
+                                            textbutton "现实天气" action Function(ar_p_set, "weather_source", u"real") text_size 14 text_color (u"#FFFFFF" if _c.get("weather_source", u"real") == u"real" else AR_C_PINK_D) background (Frame(ar_ui("tab_on.png"), 7, 7) if _c.get("weather_source", u"real") == u"real" else Frame(ar_ui("ghost.png"), 6, 6)) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 14 ypadding 4
+                                            textbutton "游戏天气" action Function(ar_p_set, "weather_source", u"game") text_size 14 text_color (u"#FFFFFF" if _c.get("weather_source", u"real") == u"game" else AR_C_PINK_D) background (Frame(ar_ui("tab_on.png"), 7, 7) if _c.get("weather_source", u"real") == u"game" else Frame(ar_ui("ghost.png"), 6, 6)) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 14 ypadding 4
+                                            text "游戏天气＝房间现在的天气" size 12 color AR_C_MUTE yalign 0.5
+
+                                        if _c.get("weather_source", u"real") == u"real":
+                                            hbox:
+                                                spacing 7
+                                                frame:
+                                                    background Frame(ar_ui("input.png"), 6, 6)
+                                                    xsize 340
+                                                    xpadding 10
+                                                    ypadding 5
+                                                    input value VariableInputValue("ar_f_city") length 24 style "ar_field"
+                                                textbutton "查一下" action Function(ar_p_weather_refresh) text_size 14 text_color (u"#FFFFFF") background Frame(ar_ui("tab_on.png"), 7, 7) xpadding 16 ypadding 4
+                                                textbutton "读剪贴板" action Function(ar_p_city_from_clipboard) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 4
+                                            text (ar_weather.get("text") or u"留空就不联动。填了城市，她会知道窗外真实的天气。") size 13 color AR_C_INK xmaximum 620
+                                            hbox:
+                                                spacing 7
+                                                textbutton ("游戏内天气跟随现实  ·  %s" % (u"开" if _c.get("weather_follow", True) else u"关")) action Function(ar_p_set, "weather_follow", (not _c.get("weather_follow", True))) text_size 13 text_color (u"#FFFFFF" if _c.get("weather_follow", True) else AR_C_MUTE) background (Frame(ar_ui("tab_on.png"), 7, 7) if _c.get("weather_follow", True) else Frame(ar_ui("ghost.png"), 6, 6)) xpadding 12 ypadding 3
+                                                text "房间现在的天气：%s" % (ar_game_weather_text() or u"未知") size 12 color AR_C_MUTE yalign 0.5
+                                            if ar_weather.get("msg"):
+                                                text ar_weather.get("msg") size 12 color AR_C_MUTE xmaximum 620
+                                        else:
+                                            text ("她只会知道游戏里房间现在的天气：%s" % (ar_game_weather_text() or u"暂时读不到")) size 13 color AR_C_INK xmaximum 620
+
+                                frame:
+                                    background Frame(ar_ui("card.png"), 5, 5)
+                                    xsize 660
+                                    xpadding 16
+                                    ypadding 12
+                                    vbox:
+                                        spacing 6
                                         text "思考强度" size 13 color AR_C_MUTE
                                         hbox:
                                             spacing 7
@@ -322,6 +360,7 @@ screen ariadne_panel():
                                         text ("%s" % (_c2.get("model") or u"未设置")) size 16 color AR_C_INK
                                         text ("%s" % (_c2.get("api_base") or u"未设置")) size 13 color AR_C_MUTE
                                         text ("思考强度 %s　上次思考 %d tokens" % ((_c2.get("reasoning_effort") or u"默认"), (ar_rt.get("reasoning_tokens") or 0))) size 13 color AR_C_MUTE
+                                        text ("上次上下文 %d 字 / 预算 %d　带历史 %d 条，挤掉 %d 条" % (ar_ctx_stat.get("chars") or 0, AR_CTX_BUDGET, ar_ctx_stat.get("hist") or 0, ar_ctx_stat.get("dropped") or 0)) size 13 color AR_C_MUTE
 
                                 frame:
                                     background Frame(ar_ui("card.png"), 5, 5)
@@ -349,8 +388,12 @@ screen ariadne_panel():
                                         hbox:
                                             spacing 10
                                             text "本地记忆" size 13 color AR_C_MUTE yalign 0.5
+                                            textbutton ("压缩中…" if ar_mem_cmp.get("busy") else "压缩") action Function(ar_mem_compress, True) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 2
                                             textbutton "清空" action Function(ar_mem_clear) text_size 13 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 10 ypadding 2
+                                            if ar_mem_cmp.get("msg"):
+                                                text ar_mem_cmp.get("msg") size 12 color AR_C_MUTE yalign 0.5
                                         text ("已记住 %d 条对话，存在本地文件里，关掉游戏也不会忘" % ar_mem_count()) size 14 color AR_C_INK xmaximum 620
+                                        text ("更早的对话已压缩成 %d 字摘要，会一直带着" % ar_mem_sum_len()) size 13 color AR_C_MUTE xmaximum 620
 
                                 frame:
                                     background Frame(ar_ui("card.png"), 5, 5)
@@ -365,7 +408,7 @@ screen ariadne_panel():
                                                 text ("· " + ar_clean(_l)[:80]) size 14 color AR_C_INK xmaximum 620
                                         else:
                                             text "还没抓到她说话" size 14 color AR_C_MUTE
-    timer 0.3 repeat True action [Function(ar_p_poll), Function(ar_bal_poll), Function(ar_models_poll)]
+    timer 0.3 repeat True action [Function(ar_p_poll), Function(ar_bal_poll), Function(ar_models_poll), Function(ar_mem_cmp_poll), Function(ar_weather_poll)]
 
 
 
