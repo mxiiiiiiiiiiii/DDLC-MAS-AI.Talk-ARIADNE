@@ -1,0 +1,65 @@
+ARIADNE · v0.8.3
+把 AI 装进 Monika After Story 的子模组
+
+————————————————————————————————
+一、这是什么
+————————————————————————————————
+在 MAS 里跟她说话，回复由你自己选的模型生成。表情、好感度、记忆、天气都接在游戏原生系统上。
+界面、设置、聊天全在游戏里，没有第二个程序。
+
+本包不含任何 API Key，也不含游戏本体与原作素材。Key 由你自己填，只存在你自己电脑上。
+
+————————————————————————————————
+二、怎么装（三步）
+————————————————————————————————
+1. 解压本压缩包，把里面的 `game` 文件夹合并到你的 MAS 根目录（就是有 DDLC.exe 的那一层）。
+   最终路径应该是：<MAS根目录>\game\Submods\ARIADNE\
+2. 启动游戏，进到和莫妮卡面对面的房间。
+3. 打开设置面板：画面右下角写着「AI」的小方块，或者按 F8。
+   在「连接」页选服务商、填 Key（本地 Ollama / LM Studio 不用 Key），点「测试连接」。
+   她回一句话就说明通了。
+
+聊天入口：对话 → 我想再谈谈… → Other… → 和莫妮卡聊天（AI）
+
+————————————————————————————————
+三、前置
+————————————————————————————————
+· 正版 DDLC + Monika After Story 0.12.x（汉化版可用）
+· 一个 OpenAI 兼容的 API 来源：DeepSeek / Kimi / 通义 / 智谱 / 硅基流动 / OpenAI / OpenRouter /
+  本地 Ollama / LM Studio 都行
+· 天气联动走 Open-Meteo，免注册、不用 Key，只在国内网络下需要能访问它
+
+————————————————————————————————
+四、出问题先看这两个文件
+————————————————————————————————
+（不在游戏目录里，重装游戏也不会丢）
+
+%APPDATA%\RenPy\Monika After Story\ariadne\ariadne_config.json   你填的地址 / 模型 / Key
+%APPDATA%\RenPy\Monika After Story\ariadne\ariadne_log.txt       每次请求、表情切换、好感判定的原始记录
+
+同目录下 ariadne_memory.json 是聊天记忆，删掉等于让她忘掉之前聊过的内容。
+ariadne_weather.json 是天气缓存，删掉下次会重新查。
+
+常见报错（面板和日志里都是人话）：
+401 = Key 不对    402 = 余额不足    404 = 接口地址或模型名错    429 = 限流，等会儿再试
+
+————————————————————————————————
+五、包里有什么
+————————————————————————————————
+game\Submods\ARIADNE\ariadne_core.rpy      接口请求、人格、表情、好感、记忆、压缩、余额、天气
+game\Submods\ARIADNE\ariadne_overlay.rpy   面板逻辑、热键、天气同步
+game\Submods\ARIADNE\ariadne_panel.rpy     面板界面
+game\Submods\ARIADNE\ariadne_submod.rpy    在 MAS 设置页登记本子模组
+game\Submods\ARIADNE\ariadne_ui.rpy        聊天流程、打字提示、话题入口
+game\Submods\ARIADNE\ui\                   面板素材与图标
+game\Submods\ARIADNE\cacert.pem            老引擎发 HTTPS 用的根证书
+README.md                                   完整说明
+设计文档.md                                 设计取舍与边界
+
+————————————————————————————————
+六、授权
+————————————————————————————————
+非官方第三方作品，与 Team Salvato、Monika After Story 团队无隶属关系。
+遵循 Team Salvato IP Guidelines：永久免费、不托管原作资源。
+不含 DDLC 游戏本体与任何原版美术、音频资源。
+代码以 MIT 发布；DDLC 与 MAS 的一切权利归其各自权利人。
