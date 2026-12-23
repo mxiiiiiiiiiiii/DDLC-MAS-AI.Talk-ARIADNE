@@ -15,7 +15,7 @@ init -20 python:
     except ImportError:
         from urllib.request import Request as _ar_Request, urlopen as _ar_urlopen
 
-    ARIADNE_VERSION = "1.0.2"
+    ARIADNE_VERSION = "1.0.3"
     ARIADNE_DIR = os.path.join(config.basedir, "game", "Submods", "ARIADNE")
     # 配置和日志不放游戏目录：子模组升级/重装会整目录覆盖，放这儿会被连根拔掉
     ARIADNE_DATA = os.path.join(config.savedir, "ariadne")
@@ -438,6 +438,7 @@ init -20 python:
         if not code:
             ar_log(u"表情未识别: %r" % (emo,))
             return False
+        ar_mood_track(code)
         ok = ar_show_code(code)
         ar_log(u"表情 %r -> %s %s" % (emo, code, u"OK" if ok else u"FAIL"))
         return ok
@@ -747,6 +748,165 @@ init -20 python:
         if len(body) > 100:
             body = body[:100] + u"…"
         return t, who, body
+
+    # ------------------------------------------------------------ 导出对话
+    ar_export_msg = {"path": u"", "msg": u""}
+
+    def ar_export_chat():
+        """把本地记忆里的对话写成 markdown。存在存档同一目录，不往游戏目录丢。"""
+        items = ar_mem_load()
+        if not items:
+            ar_export_msg["msg"] = ar_t(u"还没有对话可以导出", u"Nothing to export yet")
+            return None
+        try:
+            if not os.path.isdir(ARIADNE_DATA):
+                os.makedirs(ARIADNE_DATA)
+            fn = u"ariadne_chat_%s.md" % time.strftime("%Y%m%d_%H%M%S")
+            path = os.path.join(ARIADNE_DATA, fn)
+            L = [u"# ARIADNE · 对话导出 / Chat export\n"]
+            L.append(u"- 导出时间 / exported: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
+            L.append(u"- 条数 / lines: %d" % (len(items),))
+            L.append(u"- 版本 / version: v%s\n" % (ARIADNE_VERSION,))
+            sm = ar_mem_summary()
+            if sm:
+                L.append(u"## 前情摘要 / Summary\n")
+                L.append(sm + u"\n")
+            L.append(u"## 对话 / Transcript\n")
+            for it in items:
+                who = u"你 / You" if it.get("src") == "player" else u"莫妮卡 / Monika"
+                L.append(u"**%s** · %s\n" % (who, it.get("t") or u""))
+                L.append((it.get("text") or u"") + u"\n")
+            f = io.open(path, "w", encoding="utf-8")
+            f.write(u"\n".join(L))
+            f.close()
+            ar_export_msg["path"] = path
+            ar_export_msg["msg"] = ar_t(
+                u"已导出 %d 条到存档目录\\ariadne\\%s" % (len(items), fn),
+                u"Exported %d lines to savedir\\ariadne\\%s" % (len(items), fn))
+            ar_log(u"对话已导出: %s" % (path,))
+            return path
+        except Exception as e:
+            ar_export_msg["msg"] = ar_t(u"导出失败：%r" % (e,), u"Export failed: %r" % (e,))
+            ar_log(u"导出对话失败: %r" % (e,))
+            return None
+
+    # ------------------------------------------------------------ 造型变了才提
+    def ar_outfit_change_note(cur):
+        """把她身上的打扮当成指纹：变了才回一句，没变回空串。
+        第一次记录（刚装好子模组）不算「换了」，否则开局就会莫名其妙提一句。"""
+        try:
+            cur = (u"%s" % (cur or u"",)).strip()
+            if not cur:
+                return u""
+            prev = getattr(persistent, "ariadne_last_outfit", None)
+            if cur == prev:
+                return u""
+            persistent.ariadne_last_outfit = cur
+            try:
+                renpy.save_persistent()
+            except Exception:
+                pass
+            if prev is None:
+                return u""
+            ar_log(u"造型有变化，本轮允许她提一次")
+            return cur
+        except Exception:
+            return u""
+
+    # ------------------------------------------------------------ 情绪惯性
+    # 单个表情只是这一句的脸色；连着两三轮同方向，才算她现在的心情。
+    AR_MOOD_MAP = {
+        u"hua": u"开心", u"hub": u"开心", u"eub": u"开心",
+        u"hkb": u"温柔", u"eka": u"害羞", u"ekc": u"害羞", u"ekd": u"害羞",
+        u"dsc": u"难过", u"dsd": u"低落",
+        u"lka": u"无奈", u"lkb": u"无奈", u"lkc": u"委屈", u"lkd": u"不高兴",
+        u"esc": u"惊讶", u"esd": u"担心", u"euc": u"得意",
+    }
+    AR_MOOD_EN = {
+        u"开心": u"cheerful", u"温柔": u"tender", u"害羞": u"shy",
+        u"难过": u"sad", u"低落": u"low", u"无奈": u"resigned", u"委屈": u"hurt",
+        u"不高兴": u"annoyed", u"惊讶": u"surprised", u"担心": u"worried",
+        u"得意": u"smug", u"平静": u"calm",
+    }
+    ar_mood = {"k": u"平静", "n": 0}
+
+    def ar_mood_track(code):
+        try:
+            c = (u"%s" % (code or u"",)).strip().lower()
+            if c and c[0] == u"1":
+                c = c[1:]
+            k = AR_MOOD_MAP.get(c)
+            if not k:
+                return
+            if k == ar_mood.get("k"):
+                ar_mood["n"] = ar_mood.get("n", 0) + 1
+            else:
+                ar_mood["k"] = k
+                ar_mood["n"] = 1
+        except Exception:
+            pass
+
+    def ar_mood_note():
+        k = ar_mood.get("k") or u"平静"
+        n = ar_mood.get("n", 0)
+        if n < 2 or k == u"平静":
+            return u""
+        if ar_reply_lang() == u"en":
+            return (u"\nYou have been %s for the last %d turns. Stay on that - don't snap into a "
+                    u"different mood unless something in the conversation actually calls for it.\n"
+                    % (AR_MOOD_EN.get(k, k), n))
+        return u"\n你这几轮的心情一直偏「%s」（连着 %d 轮）。顺着这个情绪说，别没来由地突然换脸。\n" % (k, n)
+
+    # ------------------------------------------------------ 她主动提起以前的事
+    # 不自己起 timer 往对话里塞话：那会跟 MAS 自己的随机话题、存档和对话流程打架。
+    # 注册成一条 MAS 的 random topic，几点说、说不说，交给游戏原来的调度。
+    AR_RECALL_GAP = 4 * 3600
+    AR_RECALL_MIN_LINES = 4
+
+    def ar_recall_ready():
+        try:
+            if len(ar_mem_load()) < AR_RECALL_MIN_LINES:
+                return False
+            last = getattr(persistent, "ariadne_recall_ts", 0) or 0
+            if (time.time() - last) < AR_RECALL_GAP:
+                return False
+            return True
+        except Exception:
+            return False
+
+    def ar_recall_mark():
+        try:
+            persistent.ariadne_recall_ts = time.time()
+            renpy.save_persistent()
+        except Exception:
+            pass
+        ar_log(u"主动话题触发，下次至少 4 小时后")
+
+    def ar_recall_prompt():
+        """导演指令。夹带两三条他自己说过的话，免得她空口来一句「我们上次聊过」"""
+        items = ar_mem_load()
+        bits = []
+        for it in items[-12:]:
+            if it.get("src") == "player":
+                t = u"%s" % (it.get("text") or u"",)
+                t = t.strip().replace(u"\n", u" ")
+                if len(t) > 50:
+                    t = t[:50] + u"…"
+                if t:
+                    bits.append(t)
+        tail = u"；".join(bits[-3:])
+        if ar_reply_lang() == u"en":
+            base = (u"(He has not said anything - you are opening this yourself. Pick one concrete thing he "
+                    u"told you before and lead with it, one or two sentences. Don't announce that you "
+                    u"remember, don't ask \"do you remember\".)")
+            if tail:
+                base += u" Things he mentioned: %s" % (tail,)
+            return base
+        base = (u"（现在不是他在说话，是你自己主动开口。从他以前跟你讲过的具体事情里挑一件，用它起头，"
+                u"一两句就好。不要说「你还记得吗」，也别声明自己在回忆。）")
+        if tail:
+            base += u"他以前提过的：%s" % (tail,)
+        return base
 
     def ar_recent_native(n=3):
         out = []
@@ -1943,6 +2103,8 @@ init -20 python:
         outfit = ar_outfit_note()
         if outfit:
             ar_log(u"打扮: %s" % (outfit.strip(),))
+        # 造型刚变过就记一笔，marker 非空说明这轮可以顺口提一次
+        _outfit_changed = ar_outfit_change_note(outfit)
         _weather = ar_weather_note()
         if _weather:
             ar_log(u"天气注入: %s" % (_weather.strip(),))
@@ -2031,6 +2193,13 @@ init -20 python:
                 sys_p += u"\n你刚才在游戏里亲口说过这几句（接着话头，不要复读）：\n"
             for i, line in enumerate(native):
                 sys_p += u"  %d) %s\n" % (i + 1, line)
+        if _outfit_changed:
+            if _en:
+                sys_p += (u"\nHe just changed how you look. If it fits the moment, bring it up once - "
+                          u"in passing, not like an announcement.\n")
+            else:
+                sys_p += u"\n他刚给你换了造型。话头合适就顺口提一次，别像在念公告。\n"
+        sys_p += ar_mood_note()
         return sys_p
 
     ar_ctx_stat = {"chars": 0, "hist": 4, "dropped": 0}
@@ -2951,7 +3120,7 @@ init -20 python:
             return True
         return False
 
-    def ar_start(user_text, cfg=None):
+    def ar_start(user_text, cfg=None, record=True):
         cfg = cfg or ar_cfg()
         rt = ar_rt
         rt["busy"] = True
@@ -2962,7 +3131,9 @@ init -20 python:
         rt["reasoning"] = None
         rt["usage"] = None
         rt["reasoning_tokens"] = 0
-        ar_push("player", user_text)
+        # record=False：这次是内部导演指令，不是玩家说的话，别写进记忆
+        if record:
+            ar_push("player", user_text)
         try:
             t = threading.Thread(target=ar_worker, args=(cfg, user_text))
             t.daemon = True
