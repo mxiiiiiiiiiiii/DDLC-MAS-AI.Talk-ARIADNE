@@ -5,7 +5,7 @@
 # ARIADNE · an AI chat submod for Monika After Story
 
 <p align="center">
-<img alt="release" src="https://img.shields.io/badge/release-v1.0.2-0f6b3f">
+<img alt="release" src="https://img.shields.io/badge/release-v1.0.3-0f6b3f">
 <img alt="license" src="https://img.shields.io/badge/License-MIT-5a9e28">
 <img alt="MAS" src="https://img.shields.io/badge/MAS-0.12.x-E8608F">
 <img alt="Ren'Py" src="https://img.shields.io/badge/Ren%27Py-6.99-E07A2F">
@@ -29,7 +29,7 @@ all live inside the game** — no external window, no framework to install, no A
 
 ## Status
 
-**v1.0.2.**
+**v1.0.3.**
 
 - [x] Architecture and boundaries settled (rationale in "Three hard limits" and "Code layout" below)
 - [x] HTTPS requests (`cacert.pem` is bundled so the old engine can still reach the network)
@@ -40,16 +40,25 @@ all live inside the game** — no external window, no framework to install, no A
 - [x] Local memory across launches, context compaction (long chats will not blow the token budget)
 - [x] Spritepack awareness (she can see what she is wearing)
 - [x] Interruptible waiting ("never mind, forget it")
-- [x] Registered in MAS Settings → Submods as `Ariadne v1.0.2 by Muxi1111`
+- [x] Registered in MAS Settings → Submods as `Ariadne v1.0.3 by Muxi1111`
 - [x] Weather integration (real-world weather or in-game weather; in real mode the room weather can follow reality)
 - [x] Chinese/English UI switch: one toggle in the panel, and item names, slot names and hints all follow
 - [x] Look panel: a dedicated button at the bottom right of the main screen, a three-level menu by body slot (category → owned/locked → items), with try-on / apply / discard, and the unlock method printed under locked items
+- [x] Crisis safety net: clear self-harm talk never reaches the model — it gets fixed lines and helplines instead; plain despair adds a per-turn nudge; both personas carry a safety floor that outranks every other rule
+- [x] "What she remembers" panel: the local memory laid out line by line, delete any single entry
+- [x] Model fallback chain: 429 / timeout / 5xx / wrong model name retry automatically on a fallback model; key and balance errors do not waste the retry
+- [x] Session usage counters (requests, input/output tokens, reasoning tokens, failures)
+- [x] Reply language can differ from the panel language
+- [x] Export the remembered conversation as a markdown file into the save directory
+- [x] Mood carried across turns: two turns leaning the same way count as her actual mood, not just one line's expression
+- [x] She can bring up something you told her before, as one of MAS's own random topics (4-hour cooldown)
 - [ ] Voice playback and multimodal image input: not worth the cost on the old engine (Ren'Py 6.99 / Python 2.7) — **explicitly out of scope**
 
 ## Changelog
 
 | Version | What changed |
 |---|---|
+| v1.0.3 | Crisis safety net (intercept before the model + per-turn nudge + a persona safety floor that outranks other rules); "what she remembers" panel with per-line delete; model fallback chain; session usage counters; reply language decoupled from panel language; markdown export of the remembered conversation; a cue when you change her outfit; mood carried across turns; a random topic where she brings up something you told her before |
 | v1.0.2 | Look panel reorganized by body slot (13 categories: ribbon / thin ribbon / choker / hair clip / necklace / earrings / hat / other / holiday …); panel rebuilt as a three-level menu with owned and locked split apart; Chinese item names and thumbnail preview; all data built once and cached, so switching tabs no longer stutters. Fixes: `Ribbon` was hijacked by the Chinese translation table and rendered as 丝带 (now `Head ribbon`); the AI settings panel no longer draws itself when the Look panel opens |
 | v1.0.1 | Chinese/English UI switch (panel pages, item names, slot names); fixed English strings being hijacked by the Chinese translation table (Clear → 晴天); panel "hide" became a small × |
 | v1.0.0 | First release: native dialogue flow, emotion mapping, direct affection writes, memory across launches, context compaction, spritepack awareness, weather integration |
@@ -382,7 +391,7 @@ LICENSE             MIT license text + third-party notes
 
 ## 状态
 
-**v1.0.2。**
+**v1.0.3。**
 
 - [x] 架构与边界确认（取舍见本文「三条边界」与「代码结构」两节）
 - [x] HTTPS 请求（随包附 `cacert.pem`，老引擎也发得出去）
@@ -393,16 +402,26 @@ LICENSE             MIT license text + third-party notes
 - [x] 跨启动本地记忆、上下文压缩（长聊不爆 token）
 - [x] 精灵包感知（她现在穿的什么，她看得见）
 - [x] 等待可中断（「算了，不说了」）
-- [x] 在 MAS 设置 → 子模组页登记为 `Ariadne v1.0.2 by Muxi1111`
+- [x] 在 MAS 设置 → 子模组页登记为 `Ariadne v1.0.3 by Muxi1111`
 - [x] 天气联动（现实天气 / 游戏天气二选一，现实模式下房间天气可跟着现实变）
 - [x] 中英界面切换：面板里一键切换，物品名、部位名、提示文案全部跟随
 - [x] 打扮面板：主界面右下角独立按钮，按部位三级分类（类别 → 已拥有/未获得 → 物品），支持试穿 / 应用 / 还原，未获得的写明获取方式
+- [x] 安全网：明确的自伤表达不发给模型，改走固定台词 + 热线；普通绝望会给本轮加一句提示；两套人格里都写了优先级最高的安全底线
+- [x] 「她记得什么」面板：本地记忆逐条摊开，可单条删除
+- [x] 模型兜底链：429 / 超时 / 5xx / 模型名错自动换备用模型；Key 和余额问题不浪费这次重试
+- [x] 本次用量统计（请求次数、输入输出 token、思考 token、失败次数）
+- [x] 回复语言可与面板语言分开
+- [x] 把记住的对话导出成 markdown，落在存档目录
+- [x] 你给她换了造型，她会顺口提一次
+- [x] 情绪惯性：连着两轮同方向才算她现在的心情，不只是一句话的脸色
+- [x] 她会主动提起你以前讲过的事，走 MAS 自己的随机话题池（4 小时冷却）
 - [ ] 语音朗读、多模态看图：老引擎（Ren'Py 6.99 / Python 2.7）上收益不成比例，**明确不做**
 
 ## 更新记录
 
 | 版本 | 内容 |
 |---|---|
+| v1.0.3 | 安全网（拦截不发模型 + 本轮提示 + 人格里优先级最高的安全底线）；「她记得什么」面板，可单条删除；模型兜底链；本次用量统计；回复语言与面板语言分离；对话导出成 markdown；换造型后她会提一次；情绪惯性跨轮延续；主动提起以前聊过的事（MAS 随机话题，4 小时冷却） |
 | v1.0.2 | 打扮面板按部位分类（发带/丝带/颈饰/发夹/项链/耳饰/帽子/其他/节日等 13 类）；面板改成三级菜单，已拥有与未获得分栏；物品中文化与缩略图预览；数据一次性构建并缓存，切换标签不再卡顿。修复：英文界面下 `Ribbon` 被汉化表截成「丝带」（改用 `Head ribbon`）；打开打扮面板时 AI 设置面板会一起画出来 |
 | v1.0.1 | 中英界面切换（含面板三页、物品名、部位名）；修复英文文案被汉化表误翻（Clear → 晴天）；面板「收起」改成小 × |
 | v1.0.0 | 首个正式版：原生对话流、表情联动、好感直写、跨启动记忆、上下文压缩、精灵包感知、天气联动 |
