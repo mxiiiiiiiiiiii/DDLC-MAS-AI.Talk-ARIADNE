@@ -51,7 +51,7 @@ init -18 python:
         ar_edit["api_key"] = (ar_f_key or u"").strip()
         ok = ar_cfg_save(ar_edit)
         global ar_test_msg
-        ar_test_msg = u"已保存。" if ok else u"保存失败，看 ariadne_log.txt。"
+        ar_test_msg = ar_t(u"已保存。", u"Saved.") if ok else ar_t(u"保存失败，看 ariadne_log.txt。", u"Save failed - see ariadne_log.txt.")
         ar_log(u"面板保存: base=%s model=%s key_len=%d ok=%r" % (ar_edit["api_base"], ar_edit["model"], len(ar_edit["api_key"]), ok))
         renpy.restart_interaction()
 
@@ -75,7 +75,7 @@ init -18 python:
             ar_f_key = t
             ar_p_apply()
         else:
-            ar_test_msg = u"剪贴板里没读到文本，先复制 Key。"
+            ar_test_msg = ar_t(u"剪贴板里没读到文本，先复制 Key。", u"Nothing readable on the clipboard - copy the key first.")
             renpy.restart_interaction()
 
     def ar_p_set(key, value):
@@ -84,6 +84,15 @@ init -18 python:
             ar_panel_load()
         ar_edit[key] = value
         ar_cfg_save(ar_edit)
+        if key == u"language":
+            ar_sync_topic_lang()
+            # 这些提示是生成时就定死的中文字符串，切语言后清掉，免得中英混着显示
+            try:
+                ar_mem_cmp["msg"] = u""
+                ar_weather["msg"] = u""
+                ar_models["msg"] = u""
+            except Exception:
+                pass
         ar_log(u"面板设置 %s = %r" % (key, value))
         renpy.restart_interaction()
 
@@ -93,13 +102,13 @@ init -18 python:
         city = (ar_f_city or u"").strip()
         ar_p_set(u"weather_city", city)
         if not city:
-            ar_test_msg = u"先填个城市名，比如 北京。"
+            ar_test_msg = ar_t(u"先填个城市名，比如 北京。", u"Type a city name first, e.g. Beijing.")
             renpy.restart_interaction()
             return
         if ar_weather_fetch(city, True):
-            ar_test_msg = u"正在查 %s 的天气……" % (city,)
+            ar_test_msg = ar_t(u"正在查 %s 的天气……" % (city,), u"Looking up the weather in %s…" % (city,))
         else:
-            ar_test_msg = u"上一次查询还没回来。"
+            ar_test_msg = ar_t(u"上一次查询还没回来。", u"The last lookup hasn't come back yet.")
         renpy.restart_interaction()
 
     ar_w_last_busy = [False]
@@ -112,7 +121,7 @@ init -18 python:
             ar_f_city = t
             ar_p_weather_refresh()
         else:
-            ar_test_msg = u"剪贴板里没有可用的城市名。"
+            ar_test_msg = ar_t(u"剪贴板里没有可用的城市名。", u"No usable city name on the clipboard.")
             renpy.restart_interaction()
 
     def ar_weather_poll():
@@ -127,23 +136,23 @@ init -18 python:
         """在面板里测连接，结果显示在面板上，不打断她的对话"""
         global ar_test_msg
         if ar_rt.get("busy"):
-            ar_test_msg = u"上一条请求还在路上……"
+            ar_test_msg = ar_t(u"上一条请求还在路上……", u"The last request is still in flight…")
             renpy.restart_interaction()
             return
         ar_p_apply()
         cfg = ar_cfg()
         if not ar_configured(cfg):
-            ar_test_msg = u"地址 / Key / 模型还有空着的。"
+            ar_test_msg = ar_t(u"地址 / Key / 模型还有空着的。", u"Base URL / key / model - something is still empty.")
             renpy.restart_interaction()
             return
-        ar_test_msg = u"正在连……"
+        ar_test_msg = ar_t(u"正在连……", u"Connecting…")
         ar_start(u"（这是一次连接测试，请用一句话跟我打个招呼）", cfg)
         renpy.restart_interaction()
 
     def ar_p_poll():
         """面板计时器：把测试结果搬到面板文字上"""
         global ar_test_msg
-        if not ar_test_msg or ar_test_msg != u"正在连……":
+        if not ar_test_msg or ar_test_msg != ar_t(u"正在连……", u"Connecting…"):
             return
         if ar_rt.get("busy"):
             return
@@ -156,11 +165,15 @@ init -18 python:
                     ar_show_emo(p["emotion"])
                 except Exception:
                     pass
-            ar_test_msg = u"通了。她说：" + p["text"]
+            ar_test_msg = ar_t(u"通了。她说：", u"It works. She says: ") + p["text"]
         renpy.restart_interaction()
 
 
 init 11 python:
     if "ariadne_panel" not in config.overlay_screens:
         config.overlay_screens.append("ariadne_panel")
+    if "ariadne_look" not in config.overlay_screens:
+        config.overlay_screens.append("ariadne_look")
+    if "ariadne_memory" not in config.overlay_screens:
+        config.overlay_screens.append("ariadne_memory")
 
