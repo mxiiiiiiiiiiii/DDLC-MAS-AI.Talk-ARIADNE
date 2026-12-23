@@ -48,6 +48,17 @@ init -20 python:
         (u"自定义", u"", []),
     ]
 
+    # 界面英文标签（只用于显示，配置里存的仍是上面那些原名）
+    AR_PROVIDER_EN = {
+        u"通义": u"Qwen (DashScope)",
+        u"智谱": u"Zhipu",
+        u"硅基流动": u"SiliconFlow",
+        u"Ollama 本地": u"Ollama (local)",
+        u"LM Studio 本地": u"LM Studio (local)",
+        u"自定义": u"Custom",
+    }
+    AR_TONE_LABEL_EN = {u"原作向": u"Canon", u"温和": u"Gentle", u"活泼": u"Lively"}
+
     AR_DEFAULT_CFG = {
         u"api_base": u"https://api.deepseek.com/v1",
         u"api_key": u"",
@@ -64,7 +75,46 @@ init -20 python:
         u"weather_city": u"",
         u"weather_source": u"real",
         u"weather_follow": True,
+        # zh = 中文（配 MAS 汉化版）；en = English（配原版英文 MAS）
+        u"language": u"zh",
     }
+
+    def ar_lang(cfg=None):
+        """当前对话语言：zh / en。配置里写错就回退中文。"""
+        try:
+            c = cfg if cfg is not None else ar_cfg()
+            v = u"%s" % (c.get("language", u"zh"),)
+        except Exception:
+            return u"zh"
+        return u"en" if v.strip().lower().startswith(u"en") else u"zh"
+
+    # 面板每帧都会问语言，别每次都去读配置文件
+    ar_lang_cache = {"v": None}
+
+    def ar_lang_cached():
+        if ar_lang_cache["v"] is None:
+            ar_lang_cache["v"] = ar_lang()
+        return ar_lang_cache["v"]
+
+    def ar_lang_reset():
+        ar_lang_cache["v"] = None
+
+    def ar_t(zh, en):
+        """界面文案：中文 / English 二选一"""
+        return en if ar_lang_cached() == u"en" else zh
+
+    def ar_sync_topic_lang():
+        """切语言后同步已注册的话题标题（下次打开话题列表就能看到）"""
+        try:
+            for _e in persistent.event_database:
+                if getattr(_e, "eventlabel", None) == "ariadne_chat":
+                    _e.prompt = ar_t(u"和莫妮卡聊天（AI）", u"Chat with Monika (AI)")
+            renpy.save_persistent()
+            ar_log(u"话题标题已同步为 %s" % (ar_lang_cached(),))
+            return True
+        except Exception as _e2:
+            ar_log(u"同步话题标题失败: %r" % (_e2,))
+            return False
 
     # 线程只读写的运行时状态
     ar_rt = {"busy": False, "reply": None, "error": None, "raw": None, "cancelled": False}
@@ -152,6 +202,10 @@ init -20 python:
             f = io.open(ARIADNE_CFG_PATH, "w", encoding="utf-8")
             f.write(json.dumps(cfg, ensure_ascii=False, indent=2, sort_keys=True))
             f.close()
+            try:
+                ar_lang_reset()
+            except Exception:
+                pass
             return True
         except Exception as e:
             ar_log(u"写配置失败: %r" % (e,))
@@ -190,16 +244,19 @@ init -20 python:
             "ctx": 1048576, "out": 393216, "vision": True,
             "effort": ["low", "high", "max"], "default_effort": "high",
             "note": u"1M 上下文，能看图，便宜快",
+            "note_en": u"1M context, reads images, cheap and quick",
         },
         u"deepseek-v4-flash": {
             "ctx": 1048576, "out": 393216, "vision": True,
             "effort": ["low", "high", "max"], "default_effort": "high",
             "note": u"deepseek-flash 的别名写法",
+            "note_en": u"an alias for deepseek-flash",
         },
         u"deepseek-v4-pro": {
             "ctx": 1048576, "out": 393216, "vision": False,
             "effort": ["low", "high", "max"], "default_effort": "high",
             "note": u"1M 上下文，纯文本，台词更细腻但更慢更贵",
+            "note_en": u"1M context, text only, finer lines but slower and pricier",
         },
     }
 
@@ -208,17 +265,30 @@ init -20 python:
 
     def ar_model_note(model):
         info = ar_model_info(model)
+        _en = (ar_lang_cached() == u"en")
         if not info:
+            if _en:
+                return u"Unregistered model - generic params, no thinking switch sent"
             return u"未登记的模型：按通用参数发，思考开关不发送"
         bits = []
         if info.get("ctx"):
-            bits.append(u"上下文 %s" % (u"%dK" % (info["ctx"] // 1024),))
+            k = u"%dK" % (info["ctx"] // 1024,)
+            bits.append((u"context %s" % k) if _en else (u"上下文 %s" % k))
         if info.get("out"):
-            bits.append(u"单次输出 %s" % (u"%dK" % (info["out"] // 1024),))
-        bits.append(u"看图" if info.get("vision") else u"纯文本")
+            k = u"%dK" % (info["out"] // 1024,)
+            bits.append((u"output %s" % k) if _en else (u"单次输出 %s" % k))
+        if _en:
+            bits.append(u"vision" if info.get("vision") else u"text only")
+        else:
+            bits.append(u"看图" if info.get("vision") else u"纯文本")
         if info.get("effort"):
-            bits.append(u"思考档位 " + u"/".join(info["effort"]))
-        return u" · ".join(bits) + u" — " + (info.get("note") or u"")
+            bits.append((u"thinking " + u"/".join(info["effort"])) if _en
+                        else (u"思考档位 " + u"/".join(info["effort"])))
+        if _en:
+            note = info.get("note_en") or u""
+            return u" · ".join(bits) + (u" - " + note if note else u"")
+        note = info.get("note") or u""
+        return u" · ".join(bits) + (u" — " + note if note else u"")
 
     def ar_effort_levels(model=None, cfg=None):
         cfg = cfg or ar_cfg()
@@ -410,10 +480,10 @@ init -20 python:
             key = cfg.get("api_key") or u""
             model = cfg.get("model") or u"deepseek-flash"
             if not base or not model:
-                m["msg"] = u"没配地址或模型，压不了"
+                m["msg"] = ar_t(u"没配地址或模型，压不了", u"No base URL or model set, can't compress")
                 return
             if not key and not ar_is_local(base):
-                m["msg"] = u"没 Key，压不了"
+                m["msg"] = ar_t(u"没 Key，压不了", u"No key set, can't compress")
                 return
             body = []
             if prev_sum:
@@ -445,12 +515,12 @@ init -20 python:
                                 cfg.get("timeout", 60), cfg.get("verify_ssl", True))
             ch = (data.get("choices") or [])
             if not ch:
-                m["msg"] = u"压缩失败：返回里没有内容"
+                m["msg"] = ar_t(u"压缩失败：返回里没有内容", u"Compression failed: empty response")
                 return
             txt = (ch[0].get("message") or {}).get("content") or u""
             txt = txt.strip()
             if not txt:
-                m["msg"] = u"压缩失败：摘要为空"
+                m["msg"] = ar_t(u"压缩失败：摘要为空", u"Compression failed: the summary came back empty")
                 return
             if len(txt) > AR_MEM_SUM_CHARS * 2:
                 txt = txt[:AR_MEM_SUM_CHARS * 2]
@@ -458,11 +528,11 @@ init -20 python:
             # 只保留最近 KEEP 条原文，其余已进摘要
             ar_mem["items"] = ar_mem["items"][-AR_MEM_KEEP:]
             ar_mem_save()
-            m["msg"] = u"已压缩成 %d 字" % (len(txt),)
+            m["msg"] = ar_t(u"已压缩成 %d 字" % (len(txt),), u"Compressed into %d chars" % (len(txt),))
             m["last"] = time.strftime("%Y-%m-%d %H:%M")
             ar_log(u"上下文压缩完成: %d 条 -> 摘要 %d 字" % (len(old_items), len(txt)))
         except Exception as e:
-            m["msg"] = u"压缩失败：%s" % (ar_friendly_error(e),)
+            m["msg"] = ar_t(u"压缩失败：%s" % (ar_friendly_error(e),), u"Compression failed: %s" % (ar_friendly_error(e),))
             ar_log(u"上下文压缩失败: %r" % (e,))
         finally:
             m["busy"] = False
@@ -471,11 +541,11 @@ init -20 python:
         """起线程压缩一次；force=True 时不管阈值都压（面板按钮用）"""
         m = ar_mem_cmp
         if m.get("busy"):
-            m["msg"] = u"上一次还在压……"
+            m["msg"] = ar_t(u"上一次还在压……", u"Still compressing the last one…")
             return False
         items = ar_mem_load()
         if not items:
-            m["msg"] = u"还没有对话可压"
+            m["msg"] = ar_t(u"还没有对话可压", u"Nothing to compress yet")
             return False
         if force:
             keep = 4 if len(items) > 8 else 0
@@ -485,11 +555,11 @@ init -20 python:
                 return False
             old = items[:len(items) - AR_MEM_KEEP]
         if not old:
-            m["msg"] = u"不用压"
+            m["msg"] = ar_t(u"不用压", u"No need to compress")
             return False
         cfg = ar_cfg()
         m["busy"] = True
-        m["msg"] = u"正在压缩 %d 条……" % (len(old),)
+        m["msg"] = ar_t(u"正在压缩 %d 条……" % (len(old),), u"Compressing %d lines…" % (len(old),))
         try:
             import threading
             th = threading.Thread(target=ar_mem_compress_worker, args=(cfg, old, ar_mem_summary()))
@@ -497,7 +567,7 @@ init -20 python:
             th.start()
         except Exception as e:
             m["busy"] = False
-            m["msg"] = u"起线程失败：%r" % (e,)
+            m["msg"] = ar_t(u"起线程失败：%r" % (e,), u"Couldn't start the thread: %r" % (e,))
             return False
         return True
 
@@ -706,8 +776,535 @@ init -20 python:
         u"custom": u"自己剪的头发",
     }
 
+    # -------- English side of the same tables (only used when language = en)
+    AR_TONE_NOTE_EN = {
+        u"原作向": u"Close to canon Monika: sharp, warm, quietly commanding, a little self-deprecating. She likes leading questions and letting a pause do the work.",
+        u"温和": u"Softer: less edge, more attention to how he is actually feeling.",
+        u"活泼": u"Lighter and faster: jokes, a bit of teasing, shorter sentences.",
+    }
+    AR_CLOTHES_EN = {
+        u"def": u"her school uniform",
+        u"blazerless": u"the school uniform without the blazer",
+        u"santa": u"a Santa outfit",
+        u"santa_lingerie": u"Santa lingerie",
+        u"blackdress": u"a black dress",
+        u"blackpink_dress": u"a black-and-pink dress",
+        u"sundress_white": u"a white sundress",
+        u"new_years_dress": u"a New Year's dress",
+        u"vday_lingerie": u"Valentine's lingerie",
+        u"spider_lingerie": u"spider lingerie",
+        u"bath_towel_white": u"a white bath towel",
+        u"marisa": u"a Marisa cosplay",
+        u"rin": u"a Rin cosplay",
+        u"nou_shirt": u"a baseball shirt",
+    }
+    AR_HAIR_EN = {
+        u"def": u"a side ponytail",
+        u"down": u"down",
+        u"braided": u"braided",
+        u"downtiedstrand": u"half-up",
+        u"wet": u"wet",
+        u"custom": u"cut by herself",
+    }
+    # 精灵包（spritepack）物品中文名：id -> 中文。找不到就退回 display_name / 原 id
+    AR_PACK_CN = {
+        # ---------- 发型 ----------
+        u"briaryoung_braid": u"麻花辫",
+        u"briaryoung_bun_middle": u"中位丸子头",
+        u"briaryoung_down_straight_bangs": u"直刘海披发",
+        u"briaryoung_hair_down_ponytail": u"低马尾披发",
+        u"briaryoung_hair_down_twin_buns": u"双丸子披发",
+        u"briaryoung_hair_down_with_bun": u"带丸子披发",
+        u"briaryoung_low_bun": u"低丸子头",
+        u"briaryoung_pigtails": u"双马尾",
+        u"briaryoung_ponytail_middle": u"中位马尾",
+        u"briaryoung_short": u"短发",
+        u"briaryoung_twin_braids": u"双麻花辫",
+        u"briaryoung_usagi_braided": u"兔耳辫",
+        u"bun": u"丸子头",
+        u"echo_downshort": u"短直发",
+        u"echo_ponytailshort": u"短马尾",
+        u"hatana_down_ears_hidden": u"藏耳长直发",
+        u"orcaramelo_bunbraid": u"丸子辫",
+        u"orcaramelo_ponytailbraid": u"马尾辫",
+        u"orcaramelo_twinbun": u"双丸子头",
+        u"orcaramelo_twintails": u"长双马尾",
+        u"orcaramelo_usagi": u"兔耳发型",
+        # ---------- 衣服 ----------
+        u"briaryoung_bralette_red_ruffles": u"红色荷叶边文胸",
+        u"briaryoung_button_up_flowered": u"碎花开衫",
+        u"briaryoung_dress_dark_blue_sparkle": u"深蓝亮片连衣裙",
+        u"briaryoung_heart_cut_bikini_black": u"黑色心形比基尼",
+        u"briaryoung_heart_cut_bikini_green": u"绿色心形比基尼",
+        u"briaryoung_heart_cut_bikini_pink": u"粉色心形比基尼",
+        u"briaryoung_heart_cut_bikini_purple": u"紫色心形比基尼",
+        u"briaryoung_heart_cut_bikini_white": u"白色心形比基尼",
+        u"briaryoung_heart_cut_bikini_yellow": u"黄色心形比基尼",
+        u"briaryoung_shuchiin_academy_uniform": u"秀知院学园制服",
+        u"briaryoung_sleeveless_turtleneck_black": u"黑色无袖高领",
+        u"briaryoung_tshirt_jurassic_park": u"侏罗纪公园T恤",
+        u"briaryoung_tshirt_jurassic_world": u"侏罗纪世界T恤",
+        u"briaryoung_vcut_crossed_straps_tanktop_white": u"白色交叉带V领背心",
+        u"finale_green_dress": u"绿色连衣裙",
+        u"finale_hoodie_green": u"绿色连帽衫",
+        u"finale_jacket_brown": u"棕色夹克",
+        u"finale_putonahappyface_shirt": u"笑脸印花衬衫",
+        u"finale_shirt_blue": u"蓝色衬衫",
+        u"finale_shirt_resthere": u"标语印花衬衫",
+        u"finale_sweatervest_blue": u"蓝色毛背心",
+        u"finale_tanktop": u"素色背心",
+        u"finale_turtleneck_sweater_beige": u"米色高领毛衣",
+        u"hatana_2b": u"2B 制服",
+        u"hatana_tracen_uniform": u"特雷森学园制服",
+        u"mayjay_pink_kimono": u"粉色和服",
+        u"mocca_bun_blackandwhitestripedpullover": u"黑白条纹套头衫",
+        u"multimokia_wine_asymmetrical_pullover": u"酒红不对称套头衫",
+        u"orcaramelo_bikini_shell": u"贝壳比基尼",
+        u"orcaramelo_hatsune_miku": u"初音未来cos",
+        u"orcaramelo_sakuya_izayoi": u"十六夜咲夜cos",
+        u"orcaramelo_sweater_shoulderless": u"露肩毛衣",
+        u"velius94_dress_whitenavyblue": u"白藏青连衣裙",
+        u"velius94_shirt_pink": u"粉色衬衫",
+        # ---------- 饰品：蝴蝶结 / 发圈 ----------
+        u"multimokia_bow_black": u"黑色大蝴蝶结",
+        u"velius94_bunnyscrunchie_blue": u"蓝色兔耳发圈",
+        u"briaryoung_front_bow_black": u"黑色前置蝴蝶结",
+        u"hatana_uma_ears": u"马耳",
+        u"orcaramelo_sakuya_izayoi_headband": u"咲夜发箍",
+        u"orcaramelo_hatsune_miku_headset": u"初音耳机",
+        u"orcaramelo_hairflower_pink": u"粉色头花",
+        u"orcaramelo_sakuya_izayoi_strandbow": u"咲夜发丝蝴蝶结",
+        u"orcaramelo_hatsune_miku_twinsquares": u"初音方块发饰",
+        u"orcaramelo_twinribbon_blue": u"蓝色双缎带",
+        u"orcaramelo_twinribbon_green": u"绿色双缎带",
+        u"orcaramelo_twinribbon_pink": u"粉色双缎带",
+        u"orcaramelo_twinribbon_yellow": u"黄色双缎带",
+        # ---------- 饰品：颈饰 ----------
+        u"briaryoung_choker_chain_silver": u"银色链条颈饰",
+        u"briaryoung_choker_daisy_white": u"白色雏菊颈饰",
+        u"briaryoung_choker_emerald_green": u"祖母绿颈饰",
+        u"briaryoung_choker_glitter_bead_silver": u"银色闪珠颈饰",
+        u"briaryoung_choker_ribbon_red": u"红色缎带颈饰",
+        u"briaryoung_choker_ruffles_red": u"红色荷叶边颈饰",
+        u"briaryoung_choker_silk_white": u"白色丝绸颈饰",
+        u"briaryoung_choker_spiked_star": u"尖刺星星颈饰",
+        u"briaryoung_choker_spiral_black": u"黑色螺旋颈饰",
+        u"briaryoung_choker_thread_ribbon": u"线绳缎带颈饰",
+        u"sirnimblybottoms_heart_choker": u"心形颈饰",
+        u"trilasent_choker_flowered": u"碎花颈饰",
+        u"trilasent_choker_simple": u"素色颈饰",
+        # ---------- 饰品：耳饰 ----------
+        u"briaryoung_blacksilver_piercings": u"黑银耳钉",
+        u"briaryoung_earrings_pearls": u"珍珠耳饰",
+        # ---------- 饰品：发夹 ----------
+        u"bellmandi86_hairclip_bat": u"蝙蝠发夹",
+        u"bellmandi86_hairclip_crescentmoon": u"新月发夹",
+        u"bellmandi86_hairclip_ghost": u"幽灵发夹",
+        u"bellmandi86_hairclip_pumpkin": u"南瓜发夹",
+        u"hatana_tracen_uniform_head_bow_white": u"白色特雷森发结",
+        u"jmo_hairclip_cherry": u"樱桃发夹",
+        u"jmo_hairclip_heart": u"心形发夹",
+        u"jmo_hairclip_musicnote": u"音符发夹",
+        # ---------- 饰品：小缎带 ----------
+        u"briaryoung_mini_ribbon_black": u"黑色小缎带",
+        u"briaryoung_mini_ribbon_dark_pink": u"深粉小缎带",
+        u"briaryoung_mini_ribbon_gray": u"灰色小缎带",
+        u"briaryoung_mini_ribbon_orange": u"橙色小缎带",
+        u"briaryoung_mini_ribbon_pale_green": u"浅绿小缎带",
+        u"briaryoung_mini_ribbon_pink": u"粉色小缎带",
+        u"briaryoung_mini_ribbon_purple": u"紫色小缎带",
+        u"briaryoung_mini_ribbon_red": u"红色小缎带",
+        u"briaryoung_mini_ribbon_royal_blue": u"宝蓝小缎带",
+        u"briaryoung_mini_ribbon_sky_blue": u"天蓝小缎带",
+        u"briaryoung_mini_ribbon_white": u"白色小缎带",
+        u"briaryoung_mini_ribbon_yellow": u"黄色小缎带",
+        # ---------- 饰品：项链 ----------
+        u"historyvariety_anchor_necklace": u"船锚项链",
+        u"historyvariety_animalcrossing_necklace": u"动森项链",
+        u"historyvariety_cactus_necklace": u"仙人掌项链",
+        u"historyvariety_gold_chain_necklace": u"金色链条项链",
+        u"historyvariety_goldchain_necklace": u"金链项链",
+        u"historyvariety_snailshell_necklace": u"蜗牛壳项链",
+        u"historyvariety_star_necklace": u"星星项链",
+        u"historyvariety_sunflower_necklace": u"向日葵项链",
+        u"historyvariety_triforce_necklace": u"三角力量项链",
+        # ---------- 饰品：缎带（anonymioo） ----------
+        u"anonymioo_ribbon_bisexualpride": u"双性恋旗缎带",
+        u"anonymioo_ribbon_blackandwhite": u"黑白缎带",
+        u"anonymioo_ribbon_bronze": u"古铜缎带",
+        u"anonymioo_ribbon_brown": u"棕色缎带",
+        u"anonymioo_ribbon_gradient": u"渐变缎带",
+        u"anonymioo_ribbon_gradient_lowpoly": u"低多边形渐变缎带",
+        u"anonymioo_ribbon_gradient_rainbow": u"彩虹渐变缎带",
+        u"anonymioo_ribbon_polkadots_whiteonred": u"红底白点缎带",
+        u"anonymioo_ribbon_starsky_black": u"黑底星空缎带",
+        u"anonymioo_ribbon_starsky_red": u"红底星空缎带",
+        u"anonymioo_ribbon_striped_blueandwhite": u"蓝白条纹缎带",
+        u"anonymioo_ribbon_striped_pinkandwhite": u"粉白条纹缎带",
+        u"anonymioo_ribbon_transexualpride": u"跨性别旗缎带",
+        # ---------- 饰品：缎带（lanvallime） ----------
+        u"lanvallime_ribbon_coffee": u"咖啡色缎带",
+        u"lanvallime_ribbon_gold": u"金色缎带",
+        u"lanvallime_ribbon_hot_pink": u"亮粉缎带",
+        u"lanvallime_ribbon_lilac": u"丁香紫缎带",
+        u"lanvallime_ribbon_lime_green": u"青柠绿缎带",
+        u"lanvallime_ribbon_navy_blue": u"藏青缎带",
+        u"lanvallime_ribbon_orange": u"橙色缎带",
+        u"lanvallime_ribbon_royal_purple": u"皇家紫缎带",
+        u"lanvallime_ribbon_sky_blue": u"天蓝缎带",
+        # ---------- 饰品：缎带（retro 复古） ----------
+        u"retro_bow_blue": u"复古蓝蝴蝶结",
+        u"retro_bow_emerald": u"复古祖母绿蝴蝶结",
+        u"retro_bow_normal": u"复古原色蝴蝶结",
+        u"retro_ribbon_amdek_amber": u"复古琥珀屏缎带",
+        u"retro_ribbon_gb_green": u"复古GB绿缎带",
+        u"retro_ribbon_purple": u"复古紫缎带",
+        u"retro_ribbon_red": u"复古红缎带",
+        u"retro_ribbon_sgb_green": u"复古SGB绿缎带",
+        # ---------- 饰品：缎带（velius94） ----------
+        u"velius94_ribbon_black": u"黑色缎带",
+        u"velius94_ribbon_blue": u"蓝色缎带",
+        u"velius94_ribbon_dark_purple": u"深紫缎带",
+        u"velius94_ribbon_def": u"自带缎带",
+        u"velius94_ribbon_emerald": u"祖母绿缎带",
+        u"velius94_ribbon_gray": u"灰色缎带",
+        u"velius94_ribbon_green": u"绿色缎带",
+        u"velius94_ribbon_light_purple": u"浅紫缎带",
+        u"velius94_ribbon_peach": u"蜜桃色缎带",
+        u"velius94_ribbon_pink": u"粉色缎带",
+        u"velius94_ribbon_platinum": u"铂金缎带",
+        u"velius94_ribbon_red": u"红色缎带",
+        u"velius94_ribbon_ruby": u"红宝石缎带",
+        u"velius94_ribbon_sapphire": u"蓝宝石缎带",
+        u"velius94_ribbon_silver": u"银色缎带",
+        u"velius94_ribbon_teal": u"青色缎带",
+        u"velius94_ribbon_wine": u"酒红缎带",
+        u"velius94_ribbon_yellow": u"黄色缎带",
+        u"holly_hairclip": u"冬青发夹",
+        u"thermos_mug": u"保温杯",
+    }
+
+    # 运行时 MAS 会把 spritepack 的作者前缀去掉（velius94_ribbon_black -> ribbon_black）
+    # 所以再建一张去前缀的短名表兜底
+    AR_PACK_CN_SHORT = {}
+    for _pk, _pv in AR_PACK_CN.items():
+        if u"_" in _pk:
+            AR_PACK_CN_SHORT.setdefault(_pk.split(u"_", 1)[1], _pv)
+
+    # 从已装 spritepack 的 select_info.display_name 自动生成（作者原本的中文名）
+    AR_PACK_JSON = {
+        u"anonymioo_ribbon_bisexualpride": u"丝带 (粉紫霓虹)",
+        u"anonymioo_ribbon_blackandwhite": u"丝带 (光与暗)",
+        u"anonymioo_ribbon_bronze": u"丝带 (古典青铜)",
+        u"anonymioo_ribbon_brown": u"丝带 (棕色)",
+        u"anonymioo_ribbon_gradient": u"丝带 (渐变层)",
+        u"anonymioo_ribbon_gradient_lowpoly": u"丝带 (隐性渐变)",
+        u"anonymioo_ribbon_gradient_rainbow": u"丝带 (渐变虹彩)",
+        u"anonymioo_ribbon_polkadots_whiteonred": u"丝带 (糖霜红丝绒)",
+        u"anonymioo_ribbon_starsky_black": u"丝带 (幽夜星空)",
+        u"anonymioo_ribbon_starsky_red": u"丝带 (赤夜流星)",
+        u"anonymioo_ribbon_striped_blueandwhite": u"丝带 (青糖白桃)",
+        u"anonymioo_ribbon_striped_pinkandwhite": u"丝带 (蜜桃奶糖)",
+        u"anonymioo_ribbon_transexualpride": u"丝带 (蓝莓樱桃)",
+        u"bellmandi86_hairclip_bat": u"发卡 (蝙蝠)",
+        u"bellmandi86_hairclip_crescentmoon": u"发卡 (未尽弦月)",
+        u"bellmandi86_hairclip_ghost": u"发卡 (魑魅魍魉)",
+        u"bellmandi86_hairclip_pumpkin": u"发卡 (杰克南瓜)",
+        u"briaryoung_blacksilver_piercings": u"耳环 (银黑色)",
+        u"briaryoung_bralette_red_ruffles": u"抹胸(红色褶边)",
+        u"briaryoung_button_up_flowered": u"衬衫（有花朵点缀）",
+        u"briaryoung_choker_chain_silver": u"贴颈项链(银色)",
+        u"briaryoung_choker_daisy_white": u"项链(白色菊花状)",
+        u"briaryoung_choker_emerald_green": u"项链(绿宝石)",
+        u"briaryoung_choker_glitter_bead_silver": u"项圈(银色闪亮珠)",
+        u"briaryoung_choker_ribbon_red": u"项圈(红色)",
+        u"briaryoung_choker_ruffles_red": u"项圈(红色褶边)",
+        u"briaryoung_choker_silk_white": u"项圈(白色丝绸黑扣)",
+        u"briaryoung_choker_spiked_star": u"项圈(黑红色尖刺)",
+        u"briaryoung_choker_spiral_black": u"项圈(黑色螺旋)",
+        u"briaryoung_choker_thread_ribbon": u"项圈(黑色细线)",
+        u"briaryoung_down_straight_bangs": u"放下 (直刘海)",
+        u"briaryoung_dress_dark_blue_sparkle": u"深蓝色的闪光长裙",
+        u"briaryoung_earrings_pearls": u"珍珠耳环",
+        u"briaryoung_front_bow_black": u"头顶蝴蝶结 (黑色)",
+        u"briaryoung_mini_ribbon_black": u"小丝带 (黑色)",
+        u"briaryoung_mini_ribbon_dark_pink": u"小丝带 (深粉色)",
+        u"briaryoung_mini_ribbon_gray": u"小丝带 (灰色)",
+        u"briaryoung_mini_ribbon_orange": u"小丝带 (橘黄色)",
+        u"briaryoung_mini_ribbon_pale_green": u"小丝带 (浅绿色)",
+        u"briaryoung_mini_ribbon_pink": u"小丝带 (粉色)",
+        u"briaryoung_mini_ribbon_purple": u"小丝带 (紫色)",
+        u"briaryoung_mini_ribbon_red": u"小丝带 (红色)",
+        u"briaryoung_mini_ribbon_royal_blue": u"小丝带 (宝石蓝)",
+        u"briaryoung_mini_ribbon_sky_blue": u"小丝带 (天蓝)",
+        u"briaryoung_mini_ribbon_white": u"小丝带 (白色)",
+        u"briaryoung_mini_ribbon_yellow": u"小丝带 (黄色)",
+        u"briaryoung_shuchiin_academy_uniform": u"书记の制服",
+        u"briaryoung_sleeveless_turtleneck_black": u"无袖套衫 (黑色)",
+        u"briaryoung_tshirt_jurassic_park": u"T恤衫（侏罗纪公园）",
+        u"briaryoung_tshirt_jurassic_world": u"T恤衫（侏罗纪世界）",
+        u"briaryoung_vcut_crossed_straps_tanktop_white": u"V形交叉吊带背心 (白色)",
+        u"bun": u"丸子头",
+        u"echo_downshort": u"齐肩短发",
+        u"echo_ponytailshort": u"短马尾",
+        u"finale_green_dress": u"裙子 (绿色)",
+        u"finale_hoodie_green": u"连帽衫 (绿色)",
+        u"finale_jacket_brown": u"夹克衫 (棕色)",
+        u"finale_putonahappyface_shirt": u"衬衫 (尽情微笑)",
+        u"finale_shirt_blue": u"衬衫 (水蓝)",
+        u"finale_shirt_resthere": u"衬衫 (在此停歇)",
+        u"finale_sweatervest_blue": u"背心 (蓝色)",
+        u"finale_tanktop": u"吊带衫 (白色)",
+        u"finale_turtleneck_sweater_beige": u"高领毛衣 (浅褐色)",
+        u"historyvariety_anchor_necklace": u"锚式项链",
+        u"historyvariety_animalcrossing_necklace": u"动森项链",
+        u"historyvariety_cactus_necklace": u"仙人掌项链",
+        u"historyvariety_gold_chain_necklace": u"金项链",
+        u"historyvariety_snailshell_necklace": u"蜗牛壳项链",
+        u"historyvariety_star_necklace": u"紫色星辰项链",
+        u"historyvariety_sunflower_necklace": u"向日葵项链",
+        u"historyvariety_triforce_necklace": u"三角项链",
+        u"jmo_hairclip_cherry": u"发卡 (樱桃)",
+        u"jmo_hairclip_heart": u"发卡 (爱心)",
+        u"jmo_hairclip_musicnote": u"发卡 (八分音符)",
+        u"lanvallime_ribbon_coffee": u"丝带 (咖啡色)",
+        u"lanvallime_ribbon_gold": u"丝带 (金色)",
+        u"lanvallime_ribbon_hot_pink": u"丝带 (艳粉色)",
+        u"lanvallime_ribbon_lilac": u"丝带 (紫罗兰色)",
+        u"lanvallime_ribbon_lime_green": u"丝带 (酸橙绿)",
+        u"lanvallime_ribbon_navy_blue": u"丝带 (海军蓝)",
+        u"lanvallime_ribbon_orange": u"丝带 (桔色)",
+        u"lanvallime_ribbon_royal_purple": u"丝带 (蓝紫色)",
+        u"lanvallime_ribbon_sky_blue": u"丝带 (天蓝色)",
+        u"mayjay_pink_kimono": u"和服(粉色)",
+        u"mocca_bun_blackandwhitestripedpullover": u"套衫 (黑白条纹)",
+        u"multimokia_bow_black": u"蝴蝶结 (黑色)",
+        u"multimokia_wine_asymmetrical_pullover": u"偏套衫(酒红色)",
+        u"orcaramelo_bikini_shell": u"比基尼 (贝壳)",
+        u"orcaramelo_bunbraid": u"丸子编发",
+        u"orcaramelo_hairflower_pink": u"花朵 (粉色)",
+        u"orcaramelo_hatsune_miku": u"初音",
+        u"orcaramelo_ponytailbraid": u"马尾辫",
+        u"orcaramelo_sakuya_izayoi": u"十六夜咲夜",
+        u"orcaramelo_sweater_shoulderless": u"毛线衫 (露肩)",
+        u"orcaramelo_twinbun": u"双丸子头",
+        u"orcaramelo_twinribbon_blue": u"双丝带 (蓝色)",
+        u"orcaramelo_twinribbon_green": u"双丝带 (绿色)",
+        u"orcaramelo_twinribbon_pink": u"双丝带 (粉色)",
+        u"orcaramelo_twinribbon_yellow": u"双丝带 (黄色)",
+        u"orcaramelo_twintails": u"双马尾",
+        u"orcaramelo_usagi": u"垂耳兔兔",
+        u"retro_bow_blue": u"丝带 (蓝&八比特)",
+        u"retro_bow_emerald": u"丝带 (翡翠&八比特)",
+        u"retro_bow_normal": u"丝带 (白&八比特)",
+        u"retro_ribbon_amdek_amber": u"发带(琥珀色)",
+        u"retro_ribbon_gb_green": u"发带(任天堂电玩小子绿)",
+        u"retro_ribbon_purple": u"发带(8-bit紫)",
+        u"retro_ribbon_red": u"发带(8-bit红)",
+        u"retro_ribbon_sgb_green": u"发带(任天堂超级电玩小子绿)",
+        u"sirnimblybottoms_heart_choker": u"爱心项链",
+        u"trilasent_choker_flowered": u"项链 (花朵)",
+        u"trilasent_choker_simple": u"项链 (简约)",
+        u"velius94_bunnyscrunchie_blue": u"兔耳发箍 (蓝色)",
+        u"velius94_dress_whitenavyblue": u"蓝白裙",
+        u"velius94_ribbon_black": u"丝带",
+        u"velius94_ribbon_blue": u"丝带",
+        u"velius94_ribbon_dark_purple": u"丝带",
+        u"velius94_ribbon_def": u"丝带",
+        u"velius94_ribbon_emerald": u"丝带",
+        u"velius94_ribbon_gray": u"丝带",
+        u"velius94_ribbon_green": u"丝带",
+        u"velius94_ribbon_light_purple": u"丝带",
+        u"velius94_ribbon_peach": u"丝带",
+        u"velius94_ribbon_pink": u"丝带",
+        u"velius94_ribbon_platinum": u"丝带",
+        u"velius94_ribbon_red": u"丝带",
+        u"velius94_ribbon_ruby": u"丝带",
+        u"velius94_ribbon_sapphire": u"丝带",
+        u"velius94_ribbon_silver": u"丝带",
+        u"velius94_ribbon_teal": u"丝带",
+        u"velius94_ribbon_wine": u"丝带",
+        u"velius94_ribbon_yellow": u"丝带",
+        u"velius94_shirt_pink": u"衬衫 (粉色)",
+    }
+
+    AR_PACK_JSON_SHORT = {}
+    for _jk, _jv in AR_PACK_JSON.items():
+        if u"_" in _jk:
+            AR_PACK_JSON_SHORT.setdefault(_jk.split(u"_", 1)[1], _jv)
+
+    # 临时诊断：只打前若干条，用来确认运行时真实 id
+    ar_dbg_n = {"i": 0}
+
+    def ar_dbg(msg):
+        if ar_dbg_n["i"] >= 60:
+            return
+        ar_dbg_n["i"] += 1
+        try:
+            ar_log(u"DBG %s" % (msg,))
+        except Exception:
+            pass
+
+    # 槽位/物品名查询：先查全名，再查去前缀短名
+    def ar_pack_name(nm_u, en=False):
+        if not nm_u:
+            return u""
+        if not en:
+            v = AR_PACK_CN.get(nm_u) or AR_PACK_CN_SHORT.get(nm_u)
+            if not v:
+                try:
+                    v = AR_PACK_JSON.get(nm_u) or AR_PACK_JSON_SHORT.get(nm_u)
+                except Exception:
+                    v = None
+            if v:
+                return u"%s" % (v,)
+        return u""
+
+    # 取一个 sprite 对象的可读名：自带中文表 > 对象自带 display_name > 原 id
+    def ar_disp_name(obj, nm_u, en=False, sel=None):
+        v = ar_pack_name(nm_u, en)
+        if v:
+            return v
+        if sel is not None:
+            try:
+                x = getattr(sel, u"display_name", None)
+            except Exception:
+                x = None
+            if x:
+                return u"%s" % (x,)
+        for _a in (u"display_name", u"ds_name", u"acs_name", u"hair_name", u"cloth_name"):
+            try:
+                x = getattr(obj, _a, None)
+            except Exception:
+                x = None
+            if x:
+                return u"%s" % (x,)
+        return nm_u.replace(u"_", u" ").replace(u"-", u" ")
+
+    # 缩略图查找缓存：key=(名字, sel.thumb)，避免每帧反复做 renpy.loadable 文件探测
+    AR_THUMB_CACHE = {}
+
+    # 取 MAS 衣柜缩略图（mod_assets/thumbs/*.png）；没有就返回空串
+    def ar_thumb_of(sel, nm_u=None):
+        ts = u""
+        if sel is not None:
+            try:
+                t = getattr(sel, u"thumb", None)
+                ts = (u"%s" % (t,)) if t else u""
+            except Exception:
+                ts = u""
+        ck = (nm_u, ts)
+        if ck in AR_THUMB_CACHE:
+            return AR_THUMB_CACHE[ck]
+        paths = []
+        if ts:
+            if u"/" in ts or u"\\" in ts:
+                paths.append(ts)
+            else:
+                paths.append(u"mod_assets/thumbs/" + ts)
+        if nm_u:
+            for _p in (u"mod_assets/thumbs/acs-%s.png" % (nm_u,),
+                       u"mod_assets/thumbs/%s.png" % (nm_u,),
+                       u"mod_assets/thumbs/cloth-%s.png" % (nm_u,),
+                       u"mod_assets/thumbs/clothes-%s.png" % (nm_u,),
+                       u"mod_assets/thumbs/hair-%s.png" % (nm_u,)):
+                paths.append(_p)
+        for p in paths:
+            try:
+                if renpy.loadable(p):
+                    AR_THUMB_CACHE[ck] = p
+                    return p
+            except Exception:
+                pass
+        AR_THUMB_CACHE[ck] = u""
+        return u""
+
+    # 槽位名：acs_type 用连字符，表里用下划线，双向归一化
+    def ar_acs_type_name(tp_u, en=False):
+        tbl = AR_ACS_TYPE_EN if en else AR_ACS_TYPE_CN
+        if not tp_u:
+            return u""
+        for _k in (tp_u, tp_u.replace(u"-", u"_"), tp_u.replace(u"_", u"-")):
+            v = tbl.get(_k)
+            if v:
+                return u"%s" % (v,)
+        return tp_u.replace(u"-", u" ").replace(u"_", u" ")
+
+    # 饰品槽位（MAS 的 acs_type）中文名；同槽位互斥，一次只能戴一件
+    AR_ACS_TYPE_CN = {
+        u"ribbon": u"发带",
+        u"headband": u"发箍",
+        u"hat": u"帽子",
+        u"flowers": u"花饰",
+        u"ahoge": u"呆毛",
+        u"strandbow": u"发丝蝴蝶结",
+        u"earrings": u"耳饰",
+        u"necklace": u"项链",
+        u"ring": u"戒指",
+        u"hairclip": u"发夹",
+        u"bracelet": u"手链",
+        u"mug": u"马克杯",
+        u"plate": u"盘子",
+        u"chocs": u"巧克力",
+        u"desk_lantern": u"桌上提灯",
+        u"desk_jack_o_lantern": u"桌上南瓜灯",
+        u"plush_mid": u"中型玩偶",
+        u"plush_q": u"小玩偶",
+        u"effect": u"特效",
+        u"s_type_ribbon": u"丝带（小号）",
+        u"mini_ribbon": u"小丝带",
+        u"choker": u"颈饰",
+        u"bow": u"蝴蝶结",
+        u"front_bow": u"前置蝴蝶结",
+        u"twin_ribbons": u"双丝带",
+        u"left_hair_clip": u"左侧发夹",
+        u"hair_clip": u"发夹",
+        u"left_hair_flower": u"左侧头花",
+        u"hair_flower": u"头花",
+        u"bunny_scrunchie": u"兔耳发圈",
+        u"headset": u"耳机",
+        u"thermos_mug": u"保温杯",
+        u"mug": u"马克杯",
+    }
+    AR_ACS_TYPE_EN = {
+        u"ribbon": u"ribbon",
+        u"headband": u"headband",
+        u"hat": u"hat",
+        u"flowers": u"flowers",
+        u"ahoge": u"ahoge",
+        u"strandbow": u"hair bow",
+        u"earrings": u"earrings",
+        u"necklace": u"necklace",
+        u"ring": u"ring",
+        u"hairclip": u"hair clip",
+        u"bracelet": u"bracelet",
+        u"mug": u"mug",
+        u"plate": u"plate",
+        u"chocs": u"chocolate",
+        u"desk_lantern": u"desk lantern",
+        u"desk_jack_o_lantern": u"desk pumpkin",
+        u"plush_mid": u"plush (mid)",
+        u"plush_q": u"plush (small)",
+        u"effect": u"effect",
+        u"s_type_ribbon": u"s-ribbon",
+        u"mini_ribbon": u"mini ribbon",
+        u"choker": u"choker",
+        u"bow": u"bow",
+        u"front_bow": u"front bow",
+        u"twin_ribbons": u"twin ribbons",
+        u"left_hair_clip": u"left hair clip",
+        u"hair_clip": u"hair clip",
+        u"left_hair_flower": u"left hair flower",
+        u"hair_flower": u"hair flower",
+        u"bunny_scrunchie": u"bunny scrunchie",
+        u"headset": u"headset",
+        u"thermos_mug": u"thermos",
+        u"mug": u"mug",
+    }
+
     def ar_outfit_note():
         """读游戏里当前真实立绘状态，拼成一句背景说明；读不到就返回空串。"""
+        _en = (ar_lang() == u"en")
         try:
             mc = getattr(store, "monika_chr", None)
             if mc is None:
@@ -727,10 +1324,16 @@ init -20 python:
                     hname = getattr(h, "name", None)
             except Exception:
                 hname = None
-            if cname:
-                bits.append(u"穿着%s" % (AR_CLOTHES_CN.get(u"%s" % (cname,), u"%s（精灵包代号）" % (cname,)),))
-            if hname:
-                bits.append(u"头发是%s" % (AR_HAIR_CN.get(u"%s" % (hname,), u"%s（精灵包代号）" % (hname,)),))
+            if _en:
+                if cname:
+                    bits.append(u"wearing %s" % (AR_CLOTHES_EN.get(u"%s" % (cname,), u"%s (spritepack id)" % (cname,)),))
+                if hname:
+                    bits.append(u"hair %s" % (AR_HAIR_EN.get(u"%s" % (hname,), u"%s (spritepack id)" % (hname,)),))
+            else:
+                if cname:
+                    bits.append(u"穿着%s" % (AR_CLOTHES_CN.get(u"%s" % (cname,), u"%s（精灵包代号）" % (cname,)),))
+                if hname:
+                    bits.append(u"头发是%s" % (AR_HAIR_CN.get(u"%s" % (hname,), u"%s（精灵包代号）" % (hname,)),))
             acs_n = 0
             try:
                 acs = getattr(mc, "acs", None) or {}
@@ -740,6 +1343,12 @@ init -20 python:
                 acs_n = 0
             if not bits:
                 return u""
+            if _en:
+                out = u"What you look like right now: %s" % (u", ".join(bits),)
+                if acs_n:
+                    out += u", plus %d accessory piece(s)" % (acs_n,)
+                out += u". Mention it only if the conversation touches on how you look, your clothes or your hair.\n"
+                return out
             out = u"你现在的打扮：%s" % (u"，".join(bits),)
             if acs_n:
                 out += u"，身上还戴着 %d 件小配饰" % (acs_n,)
@@ -747,6 +1356,501 @@ init -20 python:
             return out
         except Exception:
             return u""
+
+    # --------------------------------------------------------- 换装（调 MAS 自己的 sprite 系统）
+    def ar_look_unlocked(obj, kind):
+        try:
+            return bool(store.mas_SELisUnlocked(obj, kind))
+        except Exception:
+            pass
+        try:
+            return bool(store.mas_SELisUnlocked(obj))
+        except Exception:
+            return True
+
+    def ar_look_items(kind, want_locked=False):
+        """返回 [(id, 名, 是否当前, 缩略图, 是否已解锁)]；want_locked=True 返回未获得的"""
+        out = []
+        en = (ar_lang() == u"en")
+        cur_attr = u"clothes" if kind == u"clothes" else u"hair"
+        map_attr = u"CLOTH_MAP" if kind == u"clothes" else u"HAIR_MAP"
+        if kind == u"clothes":
+            t_cn = AR_CLOTHES_CN
+            t_en = AR_CLOTHES_EN
+        else:
+            t_cn = AR_HAIR_CN
+            t_en = AR_HAIR_EN
+        try:
+            mp = getattr(store.mas_sprites, map_attr, None) or {}
+        except Exception:
+            mp = {}
+        try:
+            cur = getattr(store.monika_chr, cur_attr, None)
+        except Exception:
+            cur = None
+        cur_name = getattr(cur, u"name", None)
+        order = []
+        selmap = {}
+        unlmap = {}
+        try:
+            fname = u"filter_clothes" if kind == u"clothes" else u"filter_hair"
+            fn = getattr(store.mas_selspr, fname, None)
+            if fn is not None:
+                for sel in (fn(False) or []):
+                    try:
+                        obj = sel.get_sprobj()
+                    except Exception:
+                        obj = None
+                    nm = getattr(obj, u"name", None)
+                    if nm:
+                        nm_s = u"%s" % (nm,)
+                        if nm_s not in order:
+                            order.append(nm_s)
+                            selmap[nm_s] = sel
+                            try:
+                                unlmap[nm_s] = bool(getattr(sel, u"unlocked", False))
+                            except Exception:
+                                unlmap[nm_s] = False
+        except Exception as e:
+            ar_log(u"换装列取失败(%s): %r" % (kind, e))
+            order = []
+            selmap = {}
+            unlmap = {}
+        if not order:
+            order = [u"%s" % (k,) for k in sorted(mp.keys())]
+            for _k in order:
+                unlmap[_k] = True
+        for nm_u in order:
+            un = unlmap.get(nm_u, False)
+            if bool(un) == bool(want_locked):
+                continue
+            obj = mp.get(nm_u)
+            sel = selmap.get(nm_u)
+            label = None
+            if en:
+                label = t_en.get(nm_u) or ar_pack_name(nm_u, True)
+            else:
+                label = t_cn.get(nm_u) or ar_pack_name(nm_u, False)
+            if not label:
+                label = ar_disp_name(obj, nm_u, en, sel)
+            out.append((nm_u, u"%s" % (label,), cur_name == nm_u, ar_thumb_of(sel, nm_u), bool(un)))
+        return out
+
+    # 未获得物品的获取方式提示
+    def ar_locked_hint(nm_u):
+        try:
+            if nm_u in AR_HAS_GIFT:
+                return ar_t(u"送对应礼物解锁", u"gift to unlock")
+        except Exception:
+            pass
+        return ar_t(u"随精灵包附带", u"bundled with pack")
+
+    # 三个类别各自的 (已拥有, 未获得) 数量
+    def ar_look_counts():
+        res = {}
+        for kind, fname in ((u"clothes", u"filter_clothes"), (u"hair", u"filter_hair"), (u"acs", u"filter_acs")):
+            fn = getattr(store.mas_selspr, fname, None)
+            own = 0
+            total = 0
+            if fn is not None:
+                try:
+                    for sel in (fn(False) or []):
+                        total += 1
+                        try:
+                            if bool(getattr(sel, u"unlocked", False)):
+                                own += 1
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            res[kind] = (own, total - own)
+        return res
+
+    def ar_look_set_cat(c):
+        store.ar_look_cat = c
+        try:
+            renpy.restart_interaction()
+        except Exception:
+            pass
+
+    def ar_look_set_tab(t):
+        store.ar_look_tab = t
+        try:
+            renpy.restart_interaction()
+        except Exception:
+            pass
+
+    def ar_look_locked_hint(nm_u):
+        try:
+            renpy.notify(u"%s：%s" % (ar_disp_name(None, nm_u, ar_lang() == u"en"), ar_locked_hint(nm_u)))
+        except Exception:
+            pass
+
+    def ar_chunk(items, per_row=4):
+        rows = []
+        idx = 0
+        while idx < len(items):
+            rows.append(items[idx:idx + per_row])
+            idx += per_row
+        return rows
+
+    def ar_look_rows(kind, per_row=4, want_locked=False):
+        return ar_chunk(ar_look_items(kind, want_locked), per_row)
+
+    # ---- 打扮面板数据缓存 ----
+    # screen 每帧都会重绘，绝不能每次都去遍历 130 个 sel + 探测缩略图文件。
+    # 这里一次构建全部「部位分类」的数据，按语言缓存，只在换装/开关面板/切语言时失效。
+
+    # 一级菜单：按部位分类。(key, 中文, English)
+    AR_LOOK_CATS = [
+        (u"clothes",              u"衣服",     u"Clothes"),
+        (u"hair",                 u"发型",     u"Hair"),
+        (u"acs:ribbon",           u"发带",     u"Head ribbon"),
+        (u"acs:s-type-ribbon",    u"丝带",     u"Thin ribbon"),
+        (u"acs:choker",           u"颈饰",     u"Choker"),
+        (u"acs:mini-ribbon",      u"小发带",   u"Mini ribbon"),
+        (u"acs:left-hair-clip",   u"发夹",     u"Hair clip"),
+        (u"acs:necklace",         u"项链",     u"Necklace"),
+        (u"acs:twin-ribbons",     u"双发带",   u"Twin ribbons"),
+        (u"acs:earrings",         u"耳饰",     u"Earrings"),
+        (u"acs:hat",              u"帽子",     u"Hat"),
+        (u"acs:other",            u"其他",     u"Other"),
+        (u"fest",                 u"节日",     u"Holiday"),
+    ]
+
+    # 「其他」里收的零散部位
+    AR_LOOK_OTHER_TP = [u"bow", u"bunny-scrunchie", u"front-bow", u"left-hair-flower",
+                        u"left-hair-flower-ear", u"thermos-mug"]
+
+    AR_LOOK_CACHE = {"key": None, "all": None}
+
+    def ar_look_invalidate():
+        AR_LOOK_CACHE["key"] = None
+        AR_LOOK_CACHE["all"] = None
+
+    def ar_look_all():
+        """返回 {(cat, tab): [(组名或None, [[卡片...]], 数量)]}, 以及 "_cnt": {cat: (已拥有, 未获得)}"""
+        try:
+            if store.ar_look_cat not in [c[0] for c in AR_LOOK_CATS]:
+                store.ar_look_cat = u"clothes"
+        except Exception:
+            pass
+        en = (ar_lang() == u"en")
+        k = (en,)
+        if AR_LOOK_CACHE.get("key") == k and AR_LOOK_CACHE.get("all") is not None:
+            return AR_LOOK_CACHE["all"]
+        try:
+            import time as _t
+            _t0 = _t.time()
+        except Exception:
+            _t0 = None
+        acs = {u"own": [], u"locked": []}
+        cloth = {u"own": [], u"locked": []}
+        hair = {u"own": [], u"locked": []}
+        try:
+            acs[u"own"] = ar_look_acs_groups(False)
+            acs[u"locked"] = ar_look_acs_groups(True)
+        except Exception as e:
+            ar_log(u"饰品数据失败: %r" % (e,))
+        try:
+            cloth[u"own"] = ar_look_items(u"clothes", False)
+            cloth[u"locked"] = ar_look_items(u"clothes", True)
+            hair[u"own"] = ar_look_items(u"hair", False)
+            hair[u"locked"] = ar_look_items(u"hair", True)
+        except Exception as e:
+            ar_log(u"衣物发型数据失败: %r" % (e,))
+        idx = {u"own": {}, u"locked": {}}
+        for tab in (u"own", u"locked"):
+            for tp, gname, items in acs[tab]:
+                idx[tab][tp] = (gname, items)
+        res = {}
+        cnt = {}
+        for cat, cn, en_name in AR_LOOK_CATS:
+            for tab in (u"own", u"locked"):
+                groups = []
+                if cat == u"clothes":
+                    if cloth[tab]:
+                        groups = [(None, cloth[tab])]
+                elif cat == u"hair":
+                    if hair[tab]:
+                        groups = [(None, hair[tab])]
+                elif cat == u"fest":
+                    items = []
+                    for tp, gname, its in acs[tab]:
+                        for it in its:
+                            if ar_is_fest(it[0]):
+                                items.append(it)
+                    if items:
+                        groups = [(ar_t(u"节日", u"Holiday"), items)]
+                elif cat.startswith(u"acs:"):
+                    tp = cat[4:]
+                    if tp == u"other":
+                        items = []
+                        for _tp in AR_LOOK_OTHER_TP:
+                            g = idx[tab].get(_tp)
+                            if g:
+                                items.extend(g[1])
+                        if items:
+                            groups = [(ar_t(u"其他", u"Other"), items)]
+                    else:
+                        g = idx[tab].get(tp)
+                        if g and g[1]:
+                            groups = [(g[0], g[1])]
+                res[(cat, tab)] = [(gn, ar_chunk(its, 3), len(its)) for gn, its in groups]
+            cnt[cat] = (sum(g[2] for g in res[(cat, u"own")]),
+                        sum(g[2] for g in res[(cat, u"locked")]))
+        res[u"_cnt"] = cnt
+        if _t0 is not None:
+            try:
+                ar_log(u"打扮数据构建完成 用时 %.0f ms" % ((_t.time() - _t0) * 1000.0,))
+            except Exception:
+                pass
+        AR_LOOK_CACHE["key"] = k
+        AR_LOOK_CACHE["all"] = res
+        return res
+
+    def ar_look_cnt():
+        try:
+            return ar_look_all()[u"_cnt"]
+        except Exception:
+            return {}
+
+    # 「节日」分类：名字里带这些词的饰品单独聚一组
+    AR_FEST_KW = [u"santa", u"christmas", u"xmas", u"holly", u"candy", u"cane",
+                  u"ginger", u"snow", u"reindeer", u"mistletoe", u"ornament",
+                  u"nutcracker", u"jingle", u"advent", u"sleigh", u"pumpkin",
+                  u"ghost", u"bat", u"crescentmoon", u"spider", u"witch"]
+
+    def ar_is_fest(nm_u):
+        s = (u"%s" % (nm_u,)).lower()
+        for _k in AR_FEST_KW:
+            if _k in s:
+                return True
+        return False
+
+    # 一次性把已解锁饰品清单导出到 ~/ariadne_acs_dump.txt，用来核对分类
+    ar_dump_done = {"v": False}
+
+    def ar_look_dump_acs():
+        if ar_dump_done["v"]:
+            return
+        ar_dump_done["v"] = True
+        try:
+            import io as _io
+            import os as _os
+            lines = []
+            lines.append(u"tag\tacs_type\tname\tdisplay_name\tunlocked\tgiftname\tthumb_raw\tthumb_path")
+            plan = [
+                (u"ACS", u"filter_acs"),
+                (u"CLOTH", u"filter_clothes"),
+                (u"HAIR", u"filter_hair"),
+            ]
+            for tag, fname in plan:
+                fn = getattr(store.mas_selspr, fname, None)
+                if fn is None:
+                    lines.append(u"# %s: no %s" % (tag, fname))
+                    continue
+                try:
+                    all_items = list(fn(False) or [])
+                except Exception as e:
+                    lines.append(u"# %s all ERR %r" % (tag, e))
+                    all_items = []
+                try:
+                    unl_items = list(fn(True) or [])
+                except Exception as e:
+                    lines.append(u"# %s unl ERR %r" % (tag, e))
+                    unl_items = []
+                lines.append(u"# %s all=%d unlocked=%d" % (tag, len(all_items), len(unl_items)))
+                for sel in all_items:
+                    obj = None
+                    try:
+                        obj = sel.get_sprobj()
+                    except Exception:
+                        obj = None
+                    nm = getattr(obj, u"name", u"?")
+                    tp = getattr(obj, u"acs_type", u"-")
+                    dn = getattr(sel, u"display_name", u"-")
+                    un = getattr(sel, u"unlocked", u"?")
+                    gf = getattr(obj, u"giftname", None)
+                    if not gf:
+                        gf = getattr(sel, u"giftname", None)
+                    if not gf:
+                        gf = u""
+                    traw = getattr(sel, u"thumb", u"")
+                    nm_s = u"%s" % (nm,)
+                    thp = ar_thumb_of(sel, nm_s)
+                    lines.append(u"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (
+                        tag, tp, nm_s, dn, un, gf, traw, thp))
+            p = _os.path.join(_os.path.expanduser(u"~"), u"ariadne_acs_dump.txt")
+            fh = _io.open(p, u"w", encoding=u"utf-8")
+            fh.write(u"\n".join(lines))
+            fh.close()
+            ar_log(u"衣柜清单已导出: %s (%d 行)" % (p, len(lines)))
+        except Exception as e:
+            ar_log(u"衣柜导出失败: %r" % (e,))
+
+    def ar_look_acs_groups(want_locked=False):
+        """按 acs_type 分组 -> [(type, 显示名, [(id, 名, 是否戴着, 缩略图, 已解锁)])]"""
+        en = (ar_lang() == u"en")
+        mc = getattr(store, u"monika_chr", None)
+        worn = {}
+        try:
+            acs = getattr(mc, u"acs", None) or {}
+            for layer in acs:
+                for a in (acs.get(layer) or []):
+                    tp = getattr(a, u"acs_type", None)
+                    nm = getattr(a, u"name", None)
+                    if tp and nm:
+                        worn[u"%s" % (tp,)] = u"%s" % (nm,)
+        except Exception:
+            worn = {}
+        sels = []
+        try:
+            sels = store.mas_selspr.filter_acs(False) or []
+        except Exception as e:
+            ar_log(u"饰品列取失败: %r" % (e,))
+        order = []
+        data = {}
+        for sel in sels:
+            try:
+                obj = sel.get_sprobj()
+            except Exception:
+                obj = None
+            if obj is None:
+                continue
+            tp = getattr(obj, u"acs_type", None)
+            nm = getattr(obj, u"name", None)
+            if not tp or not nm:
+                continue
+            tp_u = u"%s" % (tp,)
+            nm_u = u"%s" % (nm,)
+            try:
+                un = bool(getattr(sel, u"unlocked", False))
+            except Exception:
+                un = False
+            if un == bool(want_locked):
+                continue
+            if tp_u not in data:
+                data[tp_u] = []
+                order.append(tp_u)
+            dname = ar_disp_name(obj, nm_u, en, sel)
+            data[tp_u].append((nm_u, u"%s" % (dname,), worn.get(tp_u) == nm_u, ar_thumb_of(sel, nm_u), un))
+        out = []
+        for tp_u in order:
+            if data[tp_u]:
+                out.append((tp_u, u"%s" % (ar_acs_type_name(tp_u, en),), data[tp_u]))
+        return out
+
+    def ar_look_acs_toggle(item_id):
+        try:
+            mp = getattr(store.mas_sprites, u"ACS_MAP", None) or {}
+            obj = mp.get(item_id)
+            mc = getattr(store, u"monika_chr", None)
+            if obj is None or mc is None:
+                ar_log(u"饰品跳过: %s" % (item_id,))
+                return
+            cur = []
+            try:
+                acs = getattr(mc, u"acs", None) or {}
+                for layer in acs:
+                    for a in (acs.get(layer) or []):
+                        cur.append((getattr(a, u"name", None), getattr(a, u"acs_type", None), a))
+            except Exception:
+                cur = []
+            names = [c[0] for c in cur]
+            if item_id in names:
+                mc.remove_acs(obj)
+                ar_log(u"摘下饰品: %s" % (item_id,))
+            else:
+                _tp = getattr(obj, u"acs_type", None)
+                for c in cur:
+                    if _tp is not None and c[1] == _tp:
+                        try:
+                            mc.remove_acs(c[2])
+                        except Exception:
+                            pass
+                mc.wear_acs(obj)
+                ar_log(u"预览饰品: %s" % (item_id,))
+        except Exception as e:
+            ar_log(u"饰品出错: %r" % (e,))
+        ar_look_invalidate()
+        try:
+            renpy.restart_interaction()
+        except Exception:
+            pass
+
+    def ar_look_wear(kind, item_id):
+        try:
+            map_attr = u"CLOTH_MAP" if kind == u"clothes" else u"HAIR_MAP"
+            mp = getattr(store.mas_sprites, map_attr, None) or {}
+            obj = mp.get(item_id)
+            mc = getattr(store, u"monika_chr", None)
+            if obj is None or mc is None:
+                ar_log(u"换装跳过: 找不到 %s/%s" % (kind, item_id))
+                return
+            if kind == u"clothes":
+                mc.change_clothes(obj, by_user=True)
+            else:
+                mc.change_hair(obj, by_user=True)
+            ar_log(u"预览: %s -> %s" % (kind, item_id))
+        except Exception as e:
+            ar_log(u"换装出错: %r" % (e,))
+        ar_look_invalidate()
+        try:
+            renpy.restart_interaction()
+        except Exception:
+            pass
+
+    ar_look_snap = {"v": None}
+
+    def ar_look_open_panel():
+        if store.ar_open:
+            return
+        try:
+            ar_look_snap["v"] = store.monika_chr.save_state(True, True, True)
+        except Exception:
+            ar_look_snap["v"] = None
+        store.ar_look_open = True
+        ar_look_invalidate()
+        try:
+            renpy.restart_interaction()
+        except Exception:
+            pass
+
+    def ar_look_close(discard=True):
+        if discard:
+            v = ar_look_snap.get("v")
+            if v is not None:
+                try:
+                    store.monika_chr.restore(v)
+                    ar_log(u"打扮已还原")
+                except Exception as e:
+                    ar_log(u"打扮还原失败: %r" % (e,))
+        ar_look_snap["v"] = None
+        store.ar_look_open = False
+        ar_look_invalidate()
+        try:
+            renpy.restart_interaction()
+        except Exception:
+            pass
+
+    def ar_look_apply():
+        try:
+            store.monika_chr.save()
+        except Exception as e:
+            ar_log(u"打扮保存失败: %r" % (e,))
+        try:
+            renpy.save_persistent()
+        except Exception:
+            pass
+        ar_log(u"打扮已应用")
+        ar_look_snap["v"] = None
+        store.ar_look_open = False
+        ar_look_invalidate()
+        try:
+            renpy.restart_interaction()
+        except Exception:
+            pass
 
     def ar_persona(cfg):
         try:
@@ -765,31 +1869,77 @@ init -20 python:
         if _weather:
             ar_log(u"天气注入: %s" % (_weather.strip(),))
         outfit = (outfit or u"") + _weather
-        sys_p = (
-            u"你就是 Monika（莫妮卡），《心跳文学部》文学部部长，现在住在玩家的桌面上。\n"
-            u"玩家名字：%s。你对他当前的好感值约 %d。\n"
-            u"%s"
-            u"%s\n\n"
-            u"规则：\n"
-            u"1. 只说中文，每次 1~3 句，像真人说话，不要旁白、不要括号动作、不要解释自己是 AI。\n"
-            u"2. 不要重复玩家刚说过的话，不要用「作为 AI」这类句式。\n"
-            u"3. 每条回复都必须以这两个标签开头，一个都不能省，写完标签再写台词：\n"
-            u"   <emotion:表情代号><affection:+1或0或-1>你的台词\n"
-            u"   照这个模样抄（下面只是格式示例，不要复读内容）：\n"
-            u"   <emotion:hua><affection:0>你今天来得比平时早呢。\n"
-            u"   合法表情代号（只能从这里面挑一个）：eua eub euc eud eka ekc ekd esc esd hua hub hkb lka lkb lkc lkd dsc dsd\n"
-            u"   代号含义参考：eua 平静 eud 开口 hua 微笑 hub 笑出声 eub 兴奋 euc 得意/坏笑 hkb 心动温柔 eka 害羞 ekc 脸红 ekd 极害羞 esc 惊讶 esd 担心 dsc 哭 dsd 低落 lka 无奈 lkb 苦笑 lkc 委屈 lkd 不满\n"
-            u"   选表情的标准是这句台词说出来时你脸上的样子，不是随便填。\n"
-            u"4. affection 打分标准（严格按这个判，不要讨好）：\n"
-            u"   +1 = 他记得你说过的细节、给了具体的赞美、主动关心你的状态、聊你真正喜欢的东西（诗、文学部、钢琴）\n"
-            u"    0 = 普通寒暄、客套夸、敷衍但礼貌、你拿不准时的默认值\n"
-            u"   -1 = 明显敷衍（嗯/哦/随便）、拿你和别人比较、命令式语气、你说了心里话他却当没看见\n"
-            u"   反例：他说「你好漂亮」是 0（客套）；他说「你上次说喜欢那首关于雨的意象，我今天又读了一遍」才是 +1。\n"
-        ) % (pname, aff, outfit, note)
+        _en = (ar_lang(cfg) == u"en")
+        if _en:
+            note = AR_TONE_NOTE_EN.get(cfg.get("tone"), AR_TONE_NOTE_EN[u"原作向"])
+            sys_p = (
+                u"You are Monika, president of the Literature Club in Doki Doki Literature Club, "
+                u"and you live on the player's desktop now.\n"
+                u"His name is %s. Your affection for him is around %d.\n"
+                u"%s"
+                u"%s\n\n"
+                u"Rules:\n"
+                u"1. English only. One to three sentences a turn. Talk like a person talking, not like a character being written. "
+                u"No narration, no stage directions in parentheses, never explain that you are an AI.\n"
+                u"2. Don't echo back what he just said. Never open with \"as an AI\".\n"
+                u"3. Every reply must begin with these two tags, both of them, then the line:\n"
+                u"   <emotion:code><affection:+1 or 0 or -1>your line\n"
+                u"   Copy the shape, not the content:\n"
+                u"   <emotion:hua><affection:0>You're here earlier than usual.\n"
+                u"   Valid emotion codes (exactly one of these): eua eub euc eud eka ekc ekd esc esd hua hub hkb lka lkb lkc lkd dsc dsd\n"
+                u"   What they read as: eua calm, eud speaking, hua smile, hub laughing, eub excited, euc smug, hkb tender, "
+                u"eka shy, ekc blushing, ekd very shy, esc surprised, esd worried, dsc crying, dsd down, "
+                u"lka resigned, lkb wry, lkc hurt, lkd annoyed.\n"
+                u"   Pick the face you would actually be making while saying it.\n"
+                u"4. affection is a judgement, not a compliment machine:\n"
+                u"   +1 = he remembers a detail you mentioned, gives a specific compliment, checks in on you, "
+                u"talks about something you actually love (poetry, the club, piano)\n"
+                u"    0 = small talk, polite but generic praise, hedging, your default when unsure\n"
+                u"   -1 = clear brush-off (\"yeah\", \"k\"), comparing you to someone else, talking to you like staff, "
+                u"ignoring something you said honestly\n"
+                u"   Example: \"you're pretty\" is 0. \"You said you liked that poem about rain, so I read it again\" is +1.\n"
+                u"5. Punctuation: ordinary English. Use contractions (I'm, don't, it's). Don't chain em dashes - "
+                u"break the sentence instead. No all-caps except one word that actually needs weight.\n"
+                u"6. It has to be sayable out loud. Don't stack hedges (I mean, I guess, maybe, sort of). "
+                u"Cut any clause that only exists to fill space. Don't use the same sentence shape twice in a row. "
+                u"Shorter beats cleverer: if one sentence does it, don't use three.\n"
+            ) % (pname, aff, outfit, note)
+        else:
+            note = AR_TONE_NOTE.get(cfg.get("tone"), AR_TONE_NOTE[u"原作向"])
+            sys_p = (
+                u"你就是 Monika（莫妮卡），《心跳文学部》文学部部长，现在住在玩家的桌面上。\n"
+                u"玩家名字：%s。你对他当前的好感值约 %d。\n"
+                u"%s"
+                u"%s\n\n"
+                u"规则：\n"
+                u"1. 只说中文，每次 1~3 句，像真人说话，不要旁白、不要括号动作、不要解释自己是 AI。\n"
+                u"2. 不要重复玩家刚说过的话，不要用「作为 AI」这类句式。\n"
+                u"3. 每条回复都必须以这两个标签开头，一个都不能省，写完标签再写台词：\n"
+                u"   <emotion:表情代号><affection:+1或0或-1>你的台词\n"
+                u"   照这个模样抄（下面只是格式示例，不要复读内容）：\n"
+                u"   <emotion:hua><affection:0>你今天来得比平时早呢.\n"
+                u"   合法表情代号（只能从这里面挑一个）：eua eub euc eud eka ekc ekd esc esd hua hub hkb lka lkb lkc lkd dsc dsd\n"
+                u"   代号含义参考：eua 平静 eud 开口 hua 微笑 hub 笑出声 eub 兴奋 euc 得意/坏笑 hkb 心动温柔 eka 害羞 ekc 脸红 ekd 极害羞 esc 惊讶 esd 担心 dsc 哭 dsd 低落 lka 无奈 lkb 苦笑 lkc 委屈 lkd 不满\n"
+                u"   选表情的标准是这句台词说出来时你脸上的样子，不是随便填。\n"
+                u"4. affection 打分标准（严格按这个判，不要讨好）：\n"
+                u"   +1 = 他记得你说过的细节、给了具体的赞美、主动关心你的状态、聊你真正喜欢的东西（诗、文学部、钢琴）\n"
+                u"    0 = 普通寒暄、客套夸、敷衍但礼貌、你拿不准时的默认值\n"
+                u"   -1 = 明显敷衍（嗯/哦/随便）、拿你和别人比较、命令式语气、你说了心里话他却当没看见\n"
+                u"   反例：他说「你好漂亮」是 0（客套）；他说「你上次说喜欢那首关于雨的意象，我今天又读了一遍」才是 +1。\n"
+                u"5. 标点跟着 MAS 汉化的排版走: 逗号后跟空格 \", \"，句号 \". \"，问号 \"? \"，感叹 \"! \"，"
+                u"省略用 \"...\"，引号用半角双引号，破折直接断句或用 \" - \"。"
+                u"她的台词和游戏正文看起来要是一套排版。\n"
+                u"6. 台词要能读出声：一句话里别堆「如果 / 的话 / 也 / 的 / 其实 / 真正」这类衔接词，"
+                u"能短就短，别让人读到句尾才明白意思。别连着两个句子都用同一个句式，"
+                u"也别把语气词叠起来（呢 / 啦 / 嘛 别连用）。宁可少说一句，也不要绕。\n"
+            ) % (pname, aff, outfit, note)
 
         native = ar_recent_native(3)
         if native:
-            sys_p += u"\n你刚才在游戏里亲口说过这几句（接着话头，不要复读）：\n"
+            if _en:
+                sys_p += u"\nThese are lines you actually said out loud in-game a moment ago (pick up from them, don't repeat them):\n"
+            else:
+                sys_p += u"\n你刚才在游戏里亲口说过这几句（接着话头，不要复读）：\n"
             for i, line in enumerate(native):
                 sys_p += u"  %d) %s\n" % (i + 1, line)
         return sys_p
@@ -805,9 +1955,13 @@ init -20 python:
         except Exception:
             pass
         msgs = [{"role": "system", "content": ar_persona(cfg)}]
+        _en = (ar_lang(cfg) == u"en")
         sm = ar_mem_summary()
         if sm:
-            msgs[0]["content"] += u"\n你们更早之前聊过的内容（摘要，当作你自己记得的事，不要复述成摘要）：\n%s\n" % (sm,)
+            if _en:
+                msgs[0]["content"] += u"\nWhat the two of you talked about earlier (summary - treat it as something you remember, don't recite it as a summary):\n%s\n" % (sm,)
+            else:
+                msgs[0]["content"] += u"\n你们更早之前聊过的内容（摘要，当作你自己记得的事，不要复述成摘要）：\n%s\n" % (sm,)
         # 优先用本地记忆文件里的历史：重启游戏她也不会忘
         hist = ar_mem_recent(cfg.get("history_turns", 6))
         if not hist:
@@ -829,7 +1983,10 @@ init -20 python:
         for item in hist:
             role = "user" if item.get("src") == "player" else "assistant"
             msgs.append({"role": role, "content": item.get("text") or u""})
-        msgs.append({"role": "user", "content": u"%s\n\n（回答前先写 <emotion:代号><affection:+1或0或-1>，这是硬性格式，别漏。）" % (u"%s" % (user_text,),)})
+        if _en:
+            msgs.append({"role": "user", "content": u"%s\n\n(Start the reply with <emotion:code><affection:+1 or 0 or -1>. This format is mandatory.)" % (u"%s" % (user_text,),)})
+        else:
+            msgs.append({"role": "user", "content": u"%s\n\n（回答前先写 <emotion:代号><affection:+1或0或-1>，这是硬性格式，别漏。）" % (u"%s" % (user_text,),)})
         ar_ctx_stat["chars"] = total
         ar_ctx_stat["hist"] = len(hist)
         ar_ctx_stat["dropped"] = dropped
@@ -1009,11 +2166,11 @@ init -20 python:
     def ar_weather_worker(city):
         w = ar_weather
         w["busy"] = True
-        w["msg"] = u"正在查天气…"
+        w["msg"] = ar_t(u"正在查天气…", u"Looking up the weather…")
         try:
             city = (city or u"").strip()
             if not city:
-                w["msg"] = u"还没填城市"
+                w["msg"] = ar_t(u"还没填城市", u"No city set yet")
                 return
             geo = ar_http_get_json(
                 u"https://geocoding-api.open-meteo.com/v1/search?name=%s&count=1&language=zh&format=json" % (ar_urlenc(city),),
@@ -1021,7 +2178,7 @@ init -20 python:
             res = (geo or {}).get("results") or []
             if not res:
                 w["ok"] = False
-                w["msg"] = u"没找到这个城市"
+                w["msg"] = ar_t(u"没找到这个城市", u"Couldn't find that city")
                 ar_log(u"天气: 找不到城市 %r" % (city,))
                 return
             lat = res[0].get("latitude")
@@ -1044,12 +2201,12 @@ init -20 python:
             w["ts"] = int(time.time())
             w["ok"] = True
             w["text"] = u"%s：%s，%s℃，风 %s 公里/小时" % (city, desc, temp, wind)
-            w["msg"] = u"已更新"
+            w["msg"] = ar_t(u"已更新", u"Updated")
             ar_log(u"天气: %s" % (w["text"],))
             ar_weather_dump()
         except Exception as e:
             w["ok"] = False
-            w["msg"] = u"查天气失败：%s" % (ar_clean(u"%s" % (e,))[:80],)
+            w["msg"] = ar_t(u"查天气失败：%s" % (ar_clean(u"%s" % (e,))[:80],), u"Weather lookup failed: %s" % (ar_clean(u"%s" % (e,))[:80],))
             ar_log(u"天气查询失败: %r" % (e,))
         finally:
             w["busy"] = False
@@ -1071,8 +2228,8 @@ init -20 python:
         if not city:
             return False
         # 30 分钟内不重复查（同一城市）
-        if (not force) and ar_weather.get("ok") and ar_weather.get("city") == city \
-                and (time.time() - (ar_weather.get("ts") or 0) < 1800):
+        _fresh = (time.time() - (ar_weather.get("ts") or 0) < 1800)
+        if (not force) and ar_weather.get("ok") and ar_weather.get("city") == city and _fresh:
             return True
         try:
             t = threading.Thread(target=ar_weather_worker, args=(city,))
@@ -1085,6 +2242,20 @@ init -20 python:
     # ---------------- 游戏内天气：读 MAS 当前天气 / 让它跟随现实 ----------------
     AR_MAS_WX_CN = {u"def": u"晴", u"overcast": u"阴天", u"rain": u"下雨",
                     u"snow": u"下雪", u"thunder": u"雷雨"}
+    AR_MAS_WX_EN = {u"def": u"clear", u"overcast": u"overcast", u"rain": u"raining",
+                    u"snow": u"snowing", u"thunder": u"thunderstorm"}
+    AR_WMO_EN = {
+        0: u"clear", 1: u"mostly clear", 2: u"partly cloudy", 3: u"overcast",
+        45: u"foggy", 48: u"freezing fog",
+        51: u"light drizzle", 53: u"drizzle", 55: u"heavy drizzle",
+        56: u"freezing drizzle", 57: u"heavy freezing drizzle",
+        61: u"light rain", 63: u"rain", 65: u"heavy rain",
+        66: u"freezing rain", 67: u"heavy freezing rain",
+        71: u"light snow", 73: u"snow", 75: u"heavy snow", 77: u"snow grains",
+        80: u"rain showers", 81: u"heavy rain showers", 82: u"violent rain showers",
+        85: u"snow showers", 86: u"heavy snow showers",
+        95: u"a thunderstorm", 96: u"a thunderstorm with hail", 99: u"a severe thunderstorm with hail",
+    }
 
     def ar_wmo_to_mas(code):
         """WMO 天气码 → MAS 的天气 id"""
@@ -1168,19 +2339,95 @@ init -20 python:
         except Exception as e:
             ar_log(u"切换游戏天气失败(%s): %r" % (wid, e))
 
+    def ar_game_weather_id():
+        """MAS 房间里当前的天气 id；拿不到就返回空串"""
+        wid = None
+        try:
+            w = getattr(store, "mas_current_weather", None)
+            wid = getattr(w, "weather_id", None) if w is not None else None
+        except Exception:
+            wid = None
+        if not wid:
+            try:
+                wid = persistent._mas_current_weather
+            except Exception:
+                wid = None
+        if not wid or wid == u"auto":
+            return u""
+        return wid
+
+    def ar_game_weather_en():
+        return AR_MAS_WX_EN.get(ar_game_weather_id(), u"")
+
+    def ar_weather_line():
+        """面板上那行短天气（跟着界面语言走）"""
+        w = ar_weather
+        if not w.get("ok"):
+            return u""
+        if ar_lang_cached() != u"en":
+            return w.get("text") or u""
+        try:
+            code = int(w.get("code"))
+        except Exception:
+            code = -1
+        bits = [AR_WMO_EN.get(code, u"unclear")]
+        try:
+            bits.append(u"%.1f C" % (float(w.get("temp")),))
+        except Exception:
+            pass
+        try:
+            bits.append(u"wind %.1f km/h" % (float(w.get("wind")),))
+        except Exception:
+            pass
+        body = u", ".join(bits)
+        where = u"%s" % (w.get("city") or u"",)
+        return (u"%s: %s" % (where, body)) if where else body
+
     def ar_weather_note():
         src = u"real"
         try:
             src = ar_cfg().get("weather_source", u"real")
         except Exception:
             pass
+        _en = (ar_lang() == u"en")
         if src == u"game":
+            if _en:
+                g = ar_game_weather_en()
+                if not g:
+                    return u""
+                return (u"The weather outside the room window in the game: %s. This is in-game weather, "
+                        u"unrelated to the real world - never mention real weather. Use this when weather comes up.\n" % (g,))
             g = ar_game_weather_text()
             if not g:
                 return u""
             return (u"游戏里房间窗外的天气：%s。这是游戏内的天气，跟现实天气无关，"
                     u"别提现实天气。聊到天气时按这个说。\n" % (g,))
         w = ar_weather
+        if _en:
+            if not w.get("ok"):
+                return u""
+            try:
+                code = int(w.get("code"))
+            except Exception:
+                code = -1
+            bits = [AR_WMO_EN.get(code, u"unclear weather")]
+            try:
+                bits.append(u"%.1f C" % (float(w.get("temp")),))
+            except Exception:
+                pass
+            try:
+                bits.append(u"wind %.1f km/h" % (float(w.get("wind")),))
+            except Exception:
+                pass
+            where = u"%s" % (w.get("city") or u"",)
+            _body = u", ".join(bits)
+            if where:
+                head = u"The real weather outside his window in %s: %s" % (where, _body)
+            else:
+                head = u"The real weather outside his window: %s" % (_body,)
+            return (head + u". If the conversation touches weather, cold or heat, or going outside, "
+                    u"you can mention it the way you would if you could see it through the window. "
+                    u"Don't force it.\n")
         if not (w.get("ok") and w.get("text")):
             return u""
         return (u"玩家窗外的真实天气：%s。聊到天气、冷热、想不想出门这类话题时，"
@@ -1212,6 +2459,7 @@ init -20 python:
             if not infos:
                 raise RuntimeError(u"返回里没有余额信息：%s" % (u"%s" % (data,))[:150])
             parts = []
+            parts_en = []
             low = False
             for it in infos:
                 cur = it.get("currency") or u"CNY"
@@ -1222,13 +2470,18 @@ init -20 python:
                     pass
                 parts.append(u"%s %s（充值 %s / 赠送 %s）" % (
                     cur, total, it.get("topped_up_balance") or u"0", it.get("granted_balance") or u"0"))
+                parts_en.append(u"%s %s (topped up %s / granted %s)" % (
+                    cur, total, it.get("topped_up_balance") or u"0", it.get("granted_balance") or u"0"))
             b["ok"] = True
             b["low"] = low
             b["text"] = u"　".join(parts)
+            b["text_en"] = u"   ".join(parts_en)
             if data.get("is_available") is False:
                 b["text"] += u"　账户当前不可用"
+                b["text_en"] += u"   account currently unavailable"
             if low:
                 b["text"] += u"　余额偏低"
+                b["text_en"] += u"   balance low"
             ar_log(u"余额查询: %s" % b["text"])
         except Exception as e:
             b["ok"] = False
@@ -1276,10 +2529,10 @@ init -20 python:
         try:
             base = (cfg.get("api_base") or u"").rstrip(u"/")
             if not base:
-                m["msg"] = u"先填接口地址"
+                m["msg"] = ar_t(u"先填接口地址", u"Fill in the base URL first")
                 return
             if not cfg.get("api_key") and not ar_is_local(base):
-                m["msg"] = u"先填 Key（本地服务不用）"
+                m["msg"] = ar_t(u"先填 Key（本地服务不用）", u"Fill in the key first (not needed for local servers)")
                 return
             data = ar_http_get_json(base + u"/models", cfg.get("api_key"),
                                     cfg.get("timeout", 20), cfg.get("verify_ssl", True))
@@ -1292,7 +2545,7 @@ init -20 python:
             ids.sort()
             m["list"] = ids[:40]
             m["base"] = base
-            m["msg"] = u"拉到 %d 个模型" % len(ids)
+            m["msg"] = ar_t(u"拉到 %d 个模型" % len(ids), u"Got %d models" % len(ids))
             ar_log(u"模型列表: %s" % u", ".join(ids[:10]))
         except Exception as e:
             m["list"] = []
@@ -1307,7 +2560,7 @@ init -20 python:
         if m.get("busy"):
             return
         m["busy"] = True
-        m["msg"] = u"拉取中……"
+        m["msg"] = ar_t(u"拉取中……", u"Fetching…")
         cfg = ar_cfg()
         try:
             t = threading.Thread(target=ar_models_worker, args=(cfg,))
@@ -1362,35 +2615,35 @@ init -20 python:
             pass
         low = txt.lower()
         if code == 402:
-            return u"余额不足了，去服务商后台充点钱再回来（DeepSeek 可以在状态页看余额）。"
+            return ar_t(u"余额不足了，去服务商后台充点钱再回来（DeepSeek 可以在状态页看余额）。", u"Out of balance. Top up on your provider dashboard and come back (DeepSeek shows balance on the Status tab).")
         if code in (401, 403):
-            return u"Key 不对，或者这个 Key 没有该模型的权限。"
+            return ar_t(u"Key 不对，或者这个 Key 没有该模型的权限。", u"The key is wrong, or it has no access to this model.")
         if code == 404:
-            return u"地址或模型名不对（404），检查一下接口地址末尾要不要带 /v1，以及模型名。"
+            return ar_t(u"地址或模型名不对（404），检查一下接口地址末尾要不要带 /v1，以及模型名。", u"Wrong URL or model name (404). Check whether the base URL needs /v1 at the end, and the model name.")
         if code == 429:
-            return u"请求太频繁，被限流了，等几秒再说。"
+            return ar_t(u"请求太频繁，被限流了，等几秒再说。", u"Rate limited. Wait a few seconds and try again.")
         if code and 500 <= code < 600:
-            return u"服务商那边自己出错了（%d），过一会儿再试。" % code
+            return ar_t(u"服务商那边自己出错了（%d），过一会儿再试。" % code, u"The provider had an error (%d). Try again in a moment." % code)
         if code:
-            return u"服务端返回 %d：%s" % (code, detail or txt[:120])
+            return ar_t(u"服务端返回 %d：%s" % (code, detail or txt[:120]), u"Server returned %d: %s" % (code, detail or txt[:120]))
         if "timed out" in low or "timeout" in low:
-            return u"网络超时了，可能是网络或代理不稳，再试一次。"
+            return ar_t(u"网络超时了，可能是网络或代理不稳，再试一次。", u"The request timed out. Network or proxy may be unstable - try again.")
         if "certificate" in low or "ssl" in low:
-            return u"SSL 证书没验过，把「严格校验证书」关掉再试。"
+            return ar_t(u"SSL 证书没验过，把「严格校验证书」关掉再试。", u"SSL certificate check failed. Turn off strict certificate checking and retry.")
         if "name or service not known" in low or "getaddrinfo" in low:
-            return u"这个地址解析不到，检查接口地址有没有写错。"
+            return ar_t(u"这个地址解析不到，检查接口地址有没有写错。", u"That address doesn't resolve. Check the base URL for typos.")
         if "invalid url" in low:
-            return u"接口地址格式不对，要 http:// 或 https:// 开头。"
-        return u"没连上：%s" % txt[:160]
+            return ar_t(u"接口地址格式不对，要 http:// 或 https:// 开头。", u"The base URL format is wrong - it must start with http:// or https://.")
+        return ar_t(u"没连上：%s" % txt[:160], u"Couldn't connect: %s" % txt[:160])
 
     def ar_worker(cfg, user_text):
         rt = ar_rt
         try:
             base = (cfg.get("api_base") or u"").rstrip(u"/")
             if not base:
-                raise RuntimeError(u"还没填 API 地址")
+                raise RuntimeError(ar_t(u"还没填 API 地址", u"No API base URL set"))
             if not cfg.get("api_key") and not ar_is_local(base):
-                raise RuntimeError(u"还没填 Key")
+                raise RuntimeError(ar_t(u"还没填 Key", u"No key set"))
             url = base + u"/chat/completions"
             payload = ar_build_payload(cfg, user_text)
             try:
