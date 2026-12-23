@@ -1,6 +1,6 @@
-# ARIADNE · an AI chat submod for Monika After Story
+<p align="right"><a href="README.md">中文</a> · <b>English</b></p>
 
-**[中文说明 →](README.md)**
+# ARIADNE · an AI chat submod for Monika After Story
 
 **The brain goes straight into the game. No second program.**
 
