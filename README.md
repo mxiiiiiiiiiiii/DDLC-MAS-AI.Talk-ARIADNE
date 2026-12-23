@@ -182,17 +182,24 @@ flowchart LR
 | 她在游戏里不说话但有日志 | 看日志最后的 `解析结果` 与 `表情 ... OK`，表情代号非法会被跳过 |
 | 天气不更新 | 面板「查一下」手动刷一次；30 分钟内不会重复请求；没填城市就不联动 |
 
-## 数据存在哪
+## 数据存在哪（包括你的 Key）
 
-全部在游戏目录之外，删游戏、换存档都不影响：
+**全部在游戏目录之外，在 C 盘的用户配置目录里**，跟游戏装在哪个盘无关（游戏装在 D 盘、E 盘也一样）。删游戏、换存档、重装都不影响这里：
 
 ```
-%APPDATA%\RenPy\Monika After Story\ariadne\
-  ariadne_config.json     你填的地址 / 模型 / Key（永不随仓库分发）
-  ariadne_log.txt         每次请求、表情切换、好感判定的原始记录
+C:\Users\<你的用户名>\AppData\Roaming\RenPy\Monika After Story\ariadne\
+  ariadne_config.json     你填的地址 / 模型 / Key（明文） / 语气 / 天气设置
+  ariadne_log.txt         每次请求、表情切换、好感判定的原始记录（只增不减）
   ariadne_memory.json     聊天记忆与摘要，删掉等于让她忘掉之前聊过的内容
   ariadne_weather.json    天气缓存
 ```
+
+在资源管理器地址栏里粘 `%APPDATA%\RenPy\Monika After Story\ariadne` 也能直接跳进去。
+
+- **API Key 就在 `ariadne_config.json` 的 `api_key` 字段里，明文存储，没有加密。** 所以别把这个文件发给别人、别传到网盘或仓库；它和其他三个文件一样，都不在发布包和 git 仓库里（`.gitignore` 已排除）。
+- 删掉整个 `ariadne` 文件夹 = Key、记忆、日志、天气缓存全部清空，游戏里回到「第一次用」的状态。
+- 面板里点「显示 / 修改」改的就是这个文件；界面上只显示「前四位••••后四位」，文件里始终是完整明文。
+- 如果你的 Windows 用户目录不在 C 盘（改过用户目录或用了别的盘做漫游），`%APPDATA%` 会指向那里，位置始终以这个环境变量为准。
 
 ## 它和 BIFROST 什么关系
 
