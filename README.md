@@ -55,20 +55,19 @@ all live inside the game** — no external window, no framework to install, no A
 | An OpenAI-compatible API source | OpenAI / DeepSeek / Kimi / Qwen / Zhipu / SiliconFlow / OpenRouter / local Ollama / LM Studio all work |
 | Access to Open-Meteo (optional) | Only needed for "real weather"; "in-game weather" makes no network calls at all |
 
-## Install (three steps)
+## Install (two steps)
 
-1. Copy the whole `submod\ARIADNE` folder into `game\Submods\` under your MAS root
-2. Launch the game and get to the room where you sit with Monika
-3. Click the small **AI** box at the bottom right (or press <kbd>F8</kbd>), fill in the provider and your key, then hit "Test connection"
+1. Download `ARIADNE_v1.x.x.zip` and **extract its contents straight into the folder that contains `DDLC.exe`** (your MAS root). The archive already carries the `game\Submods\ARIADNE` path inside, so extracting over the root puts every file where it belongs — do not create or rename any folder yourself
+2. Launch the game and get to the room where you sit with Monika; click the small **AI** box at the bottom right (or press <kbd>F8</kbd>), fill in the provider and your key, then hit "Test connection"
 
-The installed layout should look like this:
+After extracting, the layout must look like this:
 
 ```
-<MAS root>\
+<MAS root>\                    ← extract the zip here
   DDLC.exe
   game\
     Submods\
-      ARIADNE\            ← extract here
+      ARIADNE\                 ← created automatically by the archive
         ariadne_core.rpy
         ariadne_giftset.rpy
         ariadne_overlay.rpy
@@ -77,7 +76,11 @@ The installed layout should look like this:
         ariadne_ui.rpy
         cacert.pem
         ui\
+        README.md
+        安装说明.txt
 ```
+
+> If your extractor creates an extra `ARIADNE_v1.x.x\` wrapper folder, move its contents up one level so `game\` sits directly beside `DDLC.exe`.
 
 There are three ways in, use whichever you like:
 
@@ -404,28 +407,32 @@ dist/               built release packages
 | 一个 OpenAI 兼容的 API 来源 | OpenAI / DeepSeek / Kimi / 通义 / 智谱 / 硅基流动 / OpenRouter / 本地 Ollama / LM Studio 均可 |
 | 能访问 Open-Meteo（可选） | 只在用「现实天气」时需要；用「游戏天气」完全不联网 |
 
-## 怎么装（三步）
+## 怎么装（两步）
 
-1. 把 `submod\ARIADNE` 整个文件夹拷到 MAS 根目录下的 `game\Submods\`
-2. 启动游戏，进到和莫妮卡面对面的房间
-3. 右下角 **AI** 小方块（或按 <kbd>F8</kbd>）打开面板，填服务商 + Key，点「测试连接」
+1. 下载 `ARIADNE_v1.x.x.zip`，**把里面的内容直接解压到 `DDLC.exe` 所在的那个文件夹**（也就是 MAS 根目录）。压缩包里已经带好了 `game\Submods\ARIADNE` 这一层路径，所以对着根目录解压就会自动落到正确位置——不要自己新建或改名任何文件夹
+2. 启动游戏，进到和莫妮卡面对面的房间；点右下角 **AI** 小方块（或按 <kbd>F8</kbd>）打开面板，填服务商 + Key，点「测试连接」
 
-装完的目录应该长这样：
+解压完成后，目录应该长这样：
 
 ```
-<MAS 根目录>\
+<MAS 根目录>\                   ← 压缩包解压到这里
   DDLC.exe
   game\
     Submods\
-      ARIADNE\            ← 解压到这里
+      ARIADNE\                  ← 压缩包自动创建的
         ariadne_core.rpy
+        ariadne_giftset.rpy
         ariadne_overlay.rpy
         ariadne_panel.rpy
         ariadne_submod.rpy
         ariadne_ui.rpy
         cacert.pem
         ui\
+        README.md
+        安装说明.txt
 ```
+
+> 如果你的解压软件多套了一层 `ARIADNE_v1.x.x\` 文件夹，把这层里面的东西往上提一级，让 `game\` 直接和 `DDLC.exe` 并排。
 
 进游戏后有三个入口，随便用哪个：
 
