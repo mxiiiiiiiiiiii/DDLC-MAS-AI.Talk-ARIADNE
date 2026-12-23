@@ -6,42 +6,61 @@ init -20 python:
     import os, io, json, threading, time
 
     try:
-        import ssl as _ar_ssl
+        import ssl as ar_ssl
     except ImportError:
-        _ar_ssl = None
+        ar_ssl = None
 
     try:
         from urllib2 import Request as _ar_Request, urlopen as _ar_urlopen
     except ImportError:
         from urllib.request import Request as _ar_Request, urlopen as _ar_urlopen
 
-    ARIADNE_VERSION = "0.2.0"
+    ARIADNE_VERSION = "0.5.0"
     ARIADNE_DIR = os.path.join(config.basedir, "game", "Submods", "ARIADNE")
-    ARIADNE_CFG_PATH = os.path.join(ARIADNE_DIR, "ariadne_config.json")
-    ARIADNE_LOG_PATH = os.path.join(ARIADNE_DIR, "ariadne_log.txt")
+    # 配置和日志不放游戏目录：子模组升级/重装会整目录覆盖，放这儿会被连根拔掉
+    ARIADNE_DATA = os.path.join(config.savedir, "ariadne")
+    ARIADNE_CFG_PATH = os.path.join(ARIADNE_DATA, "ariadne_config.json")
+    ARIADNE_LOG_PATH = os.path.join(ARIADNE_DATA, "ariadne_log.txt")
+    ARIADNE_OLD_CFG = os.path.join(ARIADNE_DIR, "ariadne_config.json")
     ARIADNE_CACERT = os.path.join(ARIADNE_DIR, "cacert.pem")
+    # 跨启动的对话记忆（本地文件，不依赖 persistent）
+    ARIADNE_MEM_PATH = os.path.join(ARIADNE_DATA, "ariadne_memory.json")
+    AR_MEM_MAX = 240
+
+    # 窗口图标：Ren'Py 只认 game 相对路径
+    try:
+        config.window_icon = "Submods/ARIADNE/ui/icon.png"
+    except Exception:
+        pass
 
     # 常用服务商的地址和候选模型（玩家也能全部手填）
+    # 模型名一律用服务商文档里的原名，不加厂商前缀
     AR_PROVIDERS = [
-        (u"DeepSeek", u"https://api.deepseek.com/v1", [u"deepseek-chat", u"deepseek-reasoner"]),
-        (u"Kimi 月之暗面", u"https://api.moonshot.cn/v1", [u"moonshot-v1-8k"]),
-        (u"通义千问", u"https://dashscope.aliyuncs.com/compatible-mode/v1", [u"qwen-plus", u"qwen-turbo"]),
-        (u"智谱 GLM", u"https://open.bigmodel.cn/api/paas/v4", [u"glm-4-flash", u"glm-4-plus"]),
+        (u"DeepSeek", u"https://api.deepseek.com/v1", [u"deepseek-flash", u"deepseek-v4-pro"]),
+        (u"Kimi", u"https://api.moonshot.cn/v1", [u"moonshot-v1-8k", u"moonshot-v1-32k"]),
+        (u"通义", u"https://dashscope.aliyuncs.com/compatible-mode/v1", [u"qwen-plus", u"qwen-turbo", u"qwen-max"]),
+        (u"智谱", u"https://open.bigmodel.cn/api/paas/v4", [u"glm-4-flash", u"glm-4-plus"]),
+        (u"硅基流动", u"https://api.siliconflow.cn/v1", [u"Qwen/Qwen2.5-7B-Instruct", u"THUDM/glm-4-9b-chat"]),
         (u"OpenAI", u"https://api.openai.com/v1", [u"gpt-4o-mini", u"gpt-4o"]),
-        (u"自定义（自己填）", u"", []),
+        (u"OpenRouter", u"https://openrouter.ai/api/v1", [u"openai/gpt-4o-mini", u"anthropic/claude-3.5-haiku"]),
+        (u"Ollama 本地", u"http://127.0.0.1:11434/v1", [u"qwen2.5:7b", u"llama3.1:8b", u"gemma2:9b"]),
+        (u"LM Studio 本地", u"http://127.0.0.1:1234/v1", [u"qwen2.5-7b-instruct", u"local-model"]),
+        (u"自定义", u"", []),
     ]
 
     AR_DEFAULT_CFG = {
         u"api_base": u"https://api.deepseek.com/v1",
         u"api_key": u"",
-        u"model": u"deepseek-chat",
+        u"model": u"deepseek-flash",
         u"timeout": 45,
         u"max_reply_chars": 260,
+        u"max_tokens": 600,
         u"history_turns": 6,
         u"auto_emotion": True,
         u"enable_affection": True,
         u"verify_ssl": True,
         u"tone": u"原作向",
+        u"reasoning_effort": u"high",
     }
 
     # 线程只读写的运行时状态
@@ -50,6 +69,8 @@ init -20 python:
     # ------------------------------------------------------------------ 日志
     def ar_log(msg):
         try:
+            if not os.path.isdir(ARIADNE_DATA):
+                os.makedirs(ARIADNE_DATA)
             f = io.open(ARIADNE_LOG_PATH, "a", encoding="utf-8")
             f.write(u"[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), u"%s" % (msg,)))
             f.close()
@@ -60,22 +81,66 @@ init -20 python:
     def ar_cfg():
         cfg = dict(AR_DEFAULT_CFG)
         try:
-            if os.path.exists(ARIADNE_CFG_PATH):
-                f = io.open(ARIADNE_CFG_PATH, "r", encoding="utf-8")
-                data = json.loads(f.read())
-                f.close()
-                if isinstance(data, dict):
-                    for k in cfg:
-                        if k in data:
-                            cfg[k] = data[k]
+            if not os.path.exists(ARIADNE_CFG_PATH):
+                return cfg
+            f = io.open(ARIADNE_CFG_PATH, "r", encoding="utf-8")
+            txt = f.read()
+            f.close()
         except Exception as e:
-            ar_log(u"读配置失败: %r" % (e,))
+            ar_log(u"读配置文件失败: %r" % (e,))
+            return cfg
+
+        # 1) 先走标准 JSON 解析
+        try:
+            data = json.loads(txt)
+            if isinstance(data, dict) and data:
+                for k in cfg.keys():
+                    if k in data:
+                        cfg[k] = data[k]
+        except Exception as e:
+            ar_log(u"JSON 解析失败: %r" % (e,))
+
+        # 2) 拿不到 Key 就逐行兜底（老引擎上 JSON 这条路不一定可靠）
+        if not cfg.get("api_key"):
+            import re as _re
+            for k in list(cfg.keys()):
+                try:
+                    m = _re.search(u'"%s"\\s*:\\s*"([^"]*)"' % (k,), txt)
+                    if m:
+                        cfg[k] = m.group(1)
+                        continue
+                    m = _re.search(u'"%s"\\s*:\\s*(true|false|-?[0-9]+)' % (k,), txt)
+                    if m:
+                        v = m.group(1)
+                        if v == u"true":
+                            cfg[k] = True
+                        elif v == u"false":
+                            cfg[k] = False
+                        else:
+                            try:
+                                cfg[k] = int(v)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+            ar_log(u"逐行解析: key_len=%d" % len(cfg.get("api_key") or u""))
+
+        # 老模型名兜底：DeepSeek 现在只认 deepseek-flash / deepseek-v4-pro
+        try:
+            base_l = (cfg.get("api_base") or u"").lower()
+            if u"deepseek" in base_l:
+                if cfg.get("model") == u"deepseek-chat":
+                    cfg["model"] = u"deepseek-flash"
+                elif cfg.get("model") == u"deepseek-reasoner":
+                    cfg["model"] = u"deepseek-v4-pro"
+        except Exception:
+            pass
         return cfg
 
     def ar_cfg_save(cfg):
         try:
-            if not os.path.isdir(ARIADNE_DIR):
-                os.makedirs(ARIADNE_DIR)
+            if not os.path.isdir(ARIADNE_DATA):
+                os.makedirs(ARIADNE_DATA)
             f = io.open(ARIADNE_CFG_PATH, "w", encoding="utf-8")
             f.write(json.dumps(cfg, ensure_ascii=False, indent=2, sort_keys=True))
             f.close()
@@ -84,9 +149,86 @@ init -20 python:
             ar_log(u"写配置失败: %r" % (e,))
             return False
 
+    def ar_migrate_cfg():
+        """把老位置（游戏目录里）的配置搬到存档目录，只搬一次"""
+        try:
+            if os.path.exists(ARIADNE_CFG_PATH):
+                return
+            if not os.path.exists(ARIADNE_OLD_CFG):
+                return
+            if not os.path.isdir(ARIADNE_DATA):
+                os.makedirs(ARIADNE_DATA)
+            f = io.open(ARIADNE_OLD_CFG, "rb")
+            data = f.read()
+            f.close()
+            f = io.open(ARIADNE_CFG_PATH, "wb")
+            f.write(data)
+            f.close()
+            ar_log(u"已把配置从游戏目录搬到存档目录: %s" % ARIADNE_CFG_PATH)
+        except Exception as e:
+            ar_log(u"搬配置失败: %r" % (e,))
+
+    def ar_is_local(base):
+        """本地跑的服务（Ollama / LM Studio）不要求 Key"""
+        b = (u"%s" % (base or u"",)).lower()
+        return (u"127.0.0.1" in b) or (u"localhost" in b) or (u"0.0.0.0" in b)
+
+    # ------------------------------------------------- 模型能力表
+    # 数据来源：GET https://api.deepseek.com/models（2026-12 实测）
+    # + https://api-docs.deepseek.com/zh-cn/api/create-chat-completion
+    # ctx=上下文上限 out=单次输出上限 effort=支持的思考档位 vision=能不能看图
+    AR_MODEL_INFO = {
+        u"deepseek-flash": {
+            "ctx": 1048576, "out": 393216, "vision": True,
+            "effort": ["low", "high", "max"], "default_effort": "high",
+            "note": u"1M 上下文，能看图，便宜快",
+        },
+        u"deepseek-v4-flash": {
+            "ctx": 1048576, "out": 393216, "vision": True,
+            "effort": ["low", "high", "max"], "default_effort": "high",
+            "note": u"deepseek-flash 的别名写法",
+        },
+        u"deepseek-v4-pro": {
+            "ctx": 1048576, "out": 393216, "vision": False,
+            "effort": ["low", "high", "max"], "default_effort": "high",
+            "note": u"1M 上下文，纯文本，台词更细腻但更慢更贵",
+        },
+    }
+
+    def ar_model_info(model):
+        return AR_MODEL_INFO.get(u"%s" % (model or u"",), None)
+
+    def ar_model_note(model):
+        info = ar_model_info(model)
+        if not info:
+            return u"未登记的模型：按通用参数发，思考开关不发送"
+        bits = []
+        if info.get("ctx"):
+            bits.append(u"上下文 %s" % (u"%dK" % (info["ctx"] // 1024),))
+        if info.get("out"):
+            bits.append(u"单次输出 %s" % (u"%dK" % (info["out"] // 1024),))
+        bits.append(u"看图" if info.get("vision") else u"纯文本")
+        if info.get("effort"):
+            bits.append(u"思考档位 " + u"/".join(info["effort"]))
+        return u" · ".join(bits) + u" — " + (info.get("note") or u"")
+
+    def ar_effort_levels(model=None, cfg=None):
+        cfg = cfg or ar_cfg()
+        model = model or cfg.get("model")
+        info = ar_model_info(model)
+        if info and info.get("effort"):
+            return list(info["effort"])
+        return ["low", "high", "max"]
+
+    def ar_model_supports_thinking(cfg):
+        """只有 DeepSeek 这一系认 thinking / reasoning_effort，别家发了会 400"""
+        return u"deepseek" in (u"%s" % (cfg.get("api_base") or u"",)).lower()
+
     def ar_configured(cfg):
         cfg = cfg or ar_cfg()
-        return bool(cfg.get("api_key")) and bool(cfg.get("api_base")) and bool(cfg.get("model"))
+        if not cfg.get("api_base") or not cfg.get("model"):
+            return False
+        return bool(cfg.get("api_key")) or ar_is_local(cfg.get("api_base"))
 
     # ------------------------------------------------------- Ren'Py 文本清洗
     def ar_clean(text):
@@ -169,6 +311,27 @@ init -20 python:
         ar_log(u"表情 %r -> %s %s" % (emo, code, u"OK" if ok else u"FAIL"))
         return ok
 
+    # 模型没给标签时的兜底：从台词字面猜一个，别让她一直保持同一个表情
+    AR_GUESS = [
+        (u"hua", (u"笑", u"真好", u"嘿嘿", u"开心", u"高兴", u"喜欢这样")),
+        (u"hkb", (u"喜欢你", u"想你", u"爱", u"温柔", u"心跳", u"宝贝")),
+        (u"eka", (u"害羞", u"别这样", u"脸红", u"不好意思", u"讨厌啦")),
+        (u"esc", (u"咦", u"真的吗", u"什么", u"竟然", u"居然", u"！")),
+        (u"esd", (u"担心", u"没事吧", u"别累", u"小心", u"还好吗")),
+        (u"dsc", (u"难过", u"想哭", u"眼泪", u"舍不得")),
+        (u"lkc", (u"对不起", u"抱歉", u"委屈", u"怪我")),
+        (u"lkd", (u"哼", u"讨厌", u"别闹", u"生气", u"过分")),
+        (u"hub", (u"哈哈", u"笑死", u"噗")),
+    ]
+
+    def ar_guess_emo(text):
+        t = u"%s" % (text or u"",)
+        for code, keys in AR_GUESS:
+            for k in keys:
+                if k in t:
+                    return code
+        return u"eud"
+
     # ------------------------------------------------------ 输出协议解析
     # 模型回复：<emotion:esc><affection:+1>正文
     def ar_parse(reply, max_chars=260):
@@ -213,6 +376,81 @@ init -20 python:
         lines.append({"src": src, "text": t})
         if len(lines) > ar_ctx["capped"]:
             del lines[0:len(lines) - ar_ctx["capped"]]
+        ar_mem_push(src, t)
+
+    # ------------------------------------------------------ 本地记忆（跨启动）
+    # 存在 %APPDATA%\RenPy\Monika After Story\ariadne\ariadne_memory.json
+    ar_mem = {"items": [], "loaded": False}
+
+    def ar_mem_load():
+        if ar_mem["loaded"]:
+            return ar_mem["items"]
+        items = []
+        try:
+            if os.path.exists(ARIADNE_MEM_PATH):
+                f = io.open(ARIADNE_MEM_PATH, "r", encoding="utf-8")
+                txt = f.read()
+                f.close()
+                data = json.loads(txt)
+                items = data.get("items") or []
+                ar_log(u"本地记忆载入 %d 条" % len(items))
+        except Exception as e:
+            ar_log(u"读本地记忆失败: %r" % (e,))
+            items = []
+        ar_mem["items"] = items
+        ar_mem["loaded"] = True
+        return items
+
+    def ar_mem_save():
+        try:
+            if not os.path.isdir(ARIADNE_DATA):
+                os.makedirs(ARIADNE_DATA)
+            items = ar_mem["items"][-AR_MEM_MAX:]
+            ar_mem["items"] = items
+            data = {"version": 1,
+                    "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "items": items}
+            f = io.open(ARIADNE_MEM_PATH, "w", encoding="utf-8")
+            f.write(json.dumps(data, ensure_ascii=False, indent=1))
+            f.close()
+        except Exception as e:
+            ar_log(u"写本地记忆失败: %r" % (e,))
+
+    def ar_mem_push(src, text):
+        t = (u"%s" % (text or u"")).strip()
+        if not t:
+            return
+        # 连接测试的假消息不进记忆
+        if t.startswith(u"（这是一次连接测试"):
+            return
+        items = ar_mem_load()
+        if items and items[-1].get("src") == src and items[-1].get("text") == t:
+            return
+        items.append({"src": src, "text": t[:600], "t": time.strftime("%Y-%m-%d %H:%M")})
+        ar_mem_save()
+
+    def ar_mem_recent(turns=6):
+        """取最近 turns 轮（以玩家发言为界）的对话，按时间正序"""
+        items = ar_mem_load()
+        out = []
+        cnt = 0
+        for it in reversed(items):
+            out.append(it)
+            if it.get("src") == "player":
+                cnt += 1
+            if cnt >= turns:
+                break
+        out.reverse()
+        return out
+
+    def ar_mem_count():
+        return len(ar_mem_load())
+
+    def ar_mem_clear():
+        ar_mem["items"] = []
+        ar_mem["loaded"] = True
+        ar_mem_save()
+        ar_log(u"本地记忆已清空")
 
     def ar_recent_native(n=3):
         out = []
@@ -311,8 +549,13 @@ init -20 python:
             u"规则：\n"
             u"1. 只说中文，每次 1~3 句，像真人说话，不要旁白、不要括号动作、不要解释自己是 AI。\n"
             u"2. 不要重复玩家刚说过的话，不要用「作为 AI」这类句式。\n"
-            u"3. 回复开头可以带两个可选标签：<emotion:代号> 和 <affection:+1/0/-1>，标签只能各出现一次，之后直接写台词。\n"
-            u"   合法表情代号（只能从这里面选）：eua eub euc eud eka ekc ekd esc esd hua hub hkb lka lkb lkc lkd dsc dsd\n"
+            u"3. 每条回复都必须以这两个标签开头，一个都不能省，写完标签再写台词：\n"
+            u"   <emotion:表情代号><affection:+1或0或-1>你的台词\n"
+            u"   照这个模样抄（下面只是格式示例，不要复读内容）：\n"
+            u"   <emotion:hua><affection:0>你今天来得比平时早呢。\n"
+            u"   合法表情代号（只能从这里面挑一个）：eua eub euc eud eka ekc ekd esc esd hua hub hkb lka lkb lkc lkd dsc dsd\n"
+            u"   代号含义参考：eua 平静 eud 开口 hua 微笑 hub 笑出声 eub 兴奋 euc 得意/坏笑 hkb 心动温柔 eka 害羞 ekc 脸红 ekd 极害羞 esc 惊讶 esd 担心 dsc 哭 dsd 低落 lka 无奈 lkb 苦笑 lkc 委屈 lkd 不满\n"
+            u"   选表情的标准是这句台词说出来时你脸上的样子，不是随便填。\n"
             u"4. affection 打分标准（严格按这个判，不要讨好）：\n"
             u"   +1 = 他记得你说过的细节、给了具体的赞美、主动关心你的状态、聊你真正喜欢的东西（诗、文学部、钢琴）\n"
             u"    0 = 普通寒暄、客套夸、敷衍但礼貌、你拿不准时的默认值\n"
@@ -329,15 +572,50 @@ init -20 python:
 
     def ar_build_messages(cfg, user_text):
         msgs = [{"role": "system", "content": ar_persona(cfg)}]
-        hist = ar_recent_dialogue(cfg.get("history_turns", 6))
+        # 优先用本地记忆文件里的历史：重启游戏她也不会忘
+        hist = ar_mem_recent(cfg.get("history_turns", 6))
+        if not hist:
+            hist = ar_recent_dialogue(cfg.get("history_turns", 6))
         # 去掉刚推进去的那条「玩家当前输入」，否则会和下面的 user 重复
-        if hist and hist[-1]["src"] == "player" and hist[-1]["text"] == (u"%s" % (user_text,)).strip():
+        if hist and hist[-1].get("src") == "player" and hist[-1].get("text") == (u"%s" % (user_text,)).strip():
             hist = hist[:-1]
         for item in hist:
-            role = "user" if item["src"] == "player" else "assistant"
-            msgs.append({"role": role, "content": item["text"]})
+            role = "user" if item.get("src") == "player" else "assistant"
+            msgs.append({"role": role, "content": item.get("text") or u""})
         msgs.append({"role": "user", "content": u"%s" % (user_text,)})
         return msgs
+
+    # ------------------------------------------------------- 剪贴板（Windows）
+    # Ren'Py 的输入框不认 Ctrl+V，Key 又长，只能自己去读系统剪贴板
+    def ar_clipboard():
+        try:
+            import ctypes
+            CF_UNICODETEXT = 13
+            u32 = ctypes.windll.user32
+            k32 = ctypes.windll.kernel32
+            if not u32.OpenClipboard(None):
+                ar_log(u"剪贴板被占用，打不开")
+                return u""
+            try:
+                if not u32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+                    ar_log(u"剪贴板里没有文本")
+                    return u""
+                h = u32.GetClipboardData(CF_UNICODETEXT)
+                if not h:
+                    return u""
+                p = k32.GlobalLock(h)
+                if not p:
+                    return u""
+                try:
+                    text = ctypes.wstring_at(p)
+                finally:
+                    k32.GlobalUnlock(h)
+                return (text or u"").strip()
+            finally:
+                u32.CloseClipboard()
+        except Exception as e:
+            ar_log(u"读剪贴板失败: %r" % (e,))
+            return u""
 
     # ------------------------------------------------------------- HTTPS
     def ar_context():
@@ -355,10 +633,10 @@ init -20 python:
 
     def ar_http_json(url, key, payload, timeout=45, verify=True):
         body = json.dumps(payload).encode("utf-8")
-        req = _ar_Request(url, data=body, headers={
-            "Content-Type": "application/json",
-            "Authorization": "Bearer %s" % (key,),
-        })
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = "Bearer %s" % (key,)
+        req = _ar_Request(url, data=body, headers=headers)
         ctx = ar_context() if verify else None
         if ctx is None:
             resp = _ar_urlopen(req, timeout=timeout)
@@ -375,36 +653,295 @@ init -20 python:
             raw = raw.decode("utf-8")
         return json.loads(raw)
 
+    def ar_build_payload(cfg, user_text):
+        model = cfg.get("model") or u"deepseek-flash"
+        info = ar_model_info(model) or {}
+        eff = u"%s" % (cfg.get("reasoning_effort") or u"",)
+        max_tok = cfg.get("max_tokens") or 600
+        if info.get("out"):
+            max_tok = min(int(max_tok), int(info["out"]))
+        payload = {
+            "model": model,
+            "messages": ar_build_messages(cfg, user_text),
+            "temperature": 0.85,
+            "max_tokens": max_tok,
+            "stream": False,
+        }
+        if ar_model_supports_thinking(cfg):
+            if eff == u"none":
+                payload["thinking"] = {"type": "disabled"}
+            else:
+                payload["thinking"] = {"type": "enabled"}
+                if eff and eff not in (u"auto", u"默认"):
+                    payload["reasoning_effort"] = eff
+        return payload
+
+    def ar_http_get_json(url, key, timeout=20, verify=True):
+        headers = {}
+        if key:
+            headers["Authorization"] = "Bearer %s" % (key,)
+        req = _ar_Request(url, headers=headers)
+        ctx = ar_context() if verify else None
+        if ctx is None:
+            resp = _ar_urlopen(req, timeout=timeout)
+        else:
+            resp = _ar_urlopen(req, timeout=timeout, context=ctx)
+        try:
+            raw = resp.read()
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+        if not isinstance(raw, str):
+            raw = raw.decode("utf-8")
+        return json.loads(raw)
+
+    # ---------------------------------------------------------------- 余额
+    # DeepSeek: GET /user/balance
+    # -> {"is_available": true, "balance_infos": [{"currency","total_balance","granted_balance","topped_up_balance"}]}
+    ar_bal = {"busy": False, "text": u"", "ok": False, "low": False, "dirty": False}
+
+    def ar_balance_worker(cfg):
+        b = ar_bal
+        try:
+            base = (cfg.get("api_base") or u"").rstrip(u"/")
+            if u"deepseek" not in base.lower():
+                b["ok"] = False
+                b["low"] = False
+                b["text"] = u"这家没有公开余额接口（只有 DeepSeek 有）"
+                return
+            if not cfg.get("api_key"):
+                b["ok"] = False
+                b["text"] = u"还没填 Key"
+                return
+            data = ar_http_get_json(base + u"/user/balance", cfg.get("api_key"),
+                                    cfg.get("timeout", 20), cfg.get("verify_ssl", True))
+            infos = data.get("balance_infos") or []
+            if not infos:
+                raise RuntimeError(u"返回里没有余额信息：%s" % (u"%s" % (data,))[:150])
+            parts = []
+            low = False
+            for it in infos:
+                cur = it.get("currency") or u"CNY"
+                total = it.get("total_balance") or u"0"
+                try:
+                    low = low or (float(total) < 1.0)
+                except Exception:
+                    pass
+                parts.append(u"%s %s（充值 %s / 赠送 %s）" % (
+                    cur, total, it.get("topped_up_balance") or u"0", it.get("granted_balance") or u"0"))
+            b["ok"] = True
+            b["low"] = low
+            b["text"] = u"　".join(parts)
+            if data.get("is_available") is False:
+                b["text"] += u"　账户当前不可用"
+            if low:
+                b["text"] += u"　余额偏低"
+            ar_log(u"余额查询: %s" % b["text"])
+        except Exception as e:
+            b["ok"] = False
+            b["low"] = False
+            b["text"] = u"查询失败：" + (u"%s" % (e,))[:160]
+            ar_log(u"余额查询失败: %r" % (e,))
+        finally:
+            b["busy"] = False
+            b["dirty"] = True
+
+    def ar_bal_poll():
+        if ar_bal.get("dirty"):
+            ar_bal["dirty"] = False
+            renpy.restart_interaction()
+
+    def ar_balance_refresh():
+        b = ar_bal
+        if b.get("busy"):
+            return
+        b["busy"] = True
+        b["text"] = u"查询中……"
+        cfg = ar_cfg()
+        try:
+            t = threading.Thread(target=ar_balance_worker, args=(cfg,))
+            t.daemon = True
+            t.start()
+        except Exception:
+            ar_balance_worker(cfg)
+        renpy.restart_interaction()
+
+    # ---------------------------------------------------- Key 遮罩 / 模型列表
+    def ar_key_mask(k):
+        k = u"%s" % (k or u"")
+        if not k:
+            return u"（还没填）"
+        if len(k) <= 10:
+            return u"•" * len(k)
+        return k[:6] + u"••••" + k[-4:]
+
+    # 动态拉取同一家服务商的模型列表（OpenAI 兼容的 /models）
+    ar_models = {"busy": False, "list": [], "base": u"", "msg": u"", "dirty": False}
+
+    def ar_models_worker(cfg):
+        m = ar_models
+        try:
+            base = (cfg.get("api_base") or u"").rstrip(u"/")
+            if not base:
+                m["msg"] = u"先填接口地址"
+                return
+            if not cfg.get("api_key") and not ar_is_local(base):
+                m["msg"] = u"先填 Key（本地服务不用）"
+                return
+            data = ar_http_get_json(base + u"/models", cfg.get("api_key"),
+                                    cfg.get("timeout", 20), cfg.get("verify_ssl", True))
+            rows = data.get("data") or []
+            ids = []
+            for r in rows:
+                mid = r.get("id") or r.get("name")
+                if mid:
+                    ids.append(u"%s" % (mid,))
+            ids.sort()
+            m["list"] = ids[:40]
+            m["base"] = base
+            m["msg"] = u"拉到 %d 个模型" % len(ids)
+            ar_log(u"模型列表: %s" % u", ".join(ids[:10]))
+        except Exception as e:
+            m["list"] = []
+            m["msg"] = ar_friendly_error(e)
+            ar_log(u"拉模型列表失败: %r" % (e,))
+        finally:
+            m["busy"] = False
+            m["dirty"] = True
+
+    def ar_models_refresh():
+        m = ar_models
+        if m.get("busy"):
+            return
+        m["busy"] = True
+        m["msg"] = u"拉取中……"
+        cfg = ar_cfg()
+        try:
+            t = threading.Thread(target=ar_models_worker, args=(cfg,))
+            t.daemon = True
+            t.start()
+        except Exception:
+            ar_models_worker(cfg)
+        renpy.restart_interaction()
+
+    def ar_models_poll():
+        if ar_models.get("dirty"):
+            ar_models["dirty"] = False
+            renpy.restart_interaction()
+
+    def ar_model_choices(base, cur):
+        """当前这家该显示哪些模型：优先用拉取到的真实列表"""
+        out = []
+        if ar_models.get("list") and ar_models.get("base") == base:
+            out = list(ar_models["list"])
+        else:
+            for item in AR_PROVIDERS:
+                if item[1] and item[1] == base:
+                    out = list(item[2])
+                    break
+        if cur and cur not in out:
+            out.insert(0, cur)
+        return out[:8]
+
+    def ar_friendly_error(e):
+        """把 HTTP/网络异常翻译成一句人话"""
+        code = getattr(e, "code", None)
+        txt = u"%s" % (e,)
+        if code is None:
+            try:
+                import re as _re
+                m = _re.search(u"HTTP Error (\\d+)", txt)
+                if m:
+                    code = int(m.group(1))
+            except Exception:
+                pass
+        detail = u""
+        try:
+            body = e.read()
+            if not isinstance(body, str):
+                body = body.decode("utf-8", "ignore")
+            try:
+                j = json.loads(body)
+                detail = (j.get("error") or {}).get("message") or j.get("message") or u""
+            except Exception:
+                detail = body[:160]
+        except Exception:
+            pass
+        low = txt.lower()
+        if code == 402:
+            return u"余额不足了，去服务商后台充点钱再回来（DeepSeek 可以在状态页看余额）。"
+        if code in (401, 403):
+            return u"Key 不对，或者这个 Key 没有该模型的权限。"
+        if code == 404:
+            return u"地址或模型名不对（404），检查一下接口地址末尾要不要带 /v1，以及模型名。"
+        if code == 429:
+            return u"请求太频繁，被限流了，等几秒再说。"
+        if code and 500 <= code < 600:
+            return u"服务商那边自己出错了（%d），过一会儿再试。" % code
+        if code:
+            return u"服务端返回 %d：%s" % (code, detail or txt[:120])
+        if "timed out" in low or "timeout" in low:
+            return u"网络超时了，可能是网络或代理不稳，再试一次。"
+        if "certificate" in low or "ssl" in low:
+            return u"SSL 证书没验过，把「严格校验证书」关掉再试。"
+        if "name or service not known" in low or "getaddrinfo" in low:
+            return u"这个地址解析不到，检查接口地址有没有写错。"
+        if "invalid url" in low:
+            return u"接口地址格式不对，要 http:// 或 https:// 开头。"
+        return u"没连上：%s" % txt[:160]
+
     def ar_worker(cfg, user_text):
         rt = ar_rt
         try:
             base = (cfg.get("api_base") or u"").rstrip(u"/")
             if not base:
                 raise RuntimeError(u"还没填 API 地址")
-            if not cfg.get("api_key"):
+            if not cfg.get("api_key") and not ar_is_local(base):
                 raise RuntimeError(u"还没填 Key")
             url = base + u"/chat/completions"
-            payload = {
-                "model": cfg.get("model") or u"deepseek-chat",
-                "messages": ar_build_messages(cfg, user_text),
-                "temperature": 0.85,
-                "max_tokens": 400,
-                "stream": False,
-            }
-            data = ar_http_json(url, cfg.get("api_key"), payload,
-                               timeout=cfg.get("timeout", 45),
-                               verify=cfg.get("verify_ssl", True))
+            payload = ar_build_payload(cfg, user_text)
+            try:
+                data = ar_http_json(url, cfg.get("api_key"), payload,
+                                   timeout=cfg.get("timeout", 45),
+                                   verify=cfg.get("verify_ssl", True))
+            except Exception as e1:
+                # 服务商不认思考参数（或模型不支持）时，剥掉再试一次
+                if ("reasoning_effort" in payload) or ("thinking" in payload):
+                    ar_log(u"带思考参数失败，剥掉重试: %r" % (e1,))
+                    payload.pop("reasoning_effort", None)
+                    payload.pop("thinking", None)
+                    data = ar_http_json(url, cfg.get("api_key"), payload,
+                                       timeout=cfg.get("timeout", 45),
+                                       verify=cfg.get("verify_ssl", True))
+                else:
+                    raise
             rt["raw"] = data
             try:
-                content = data["choices"][0]["message"]["content"]
+                msg = data["choices"][0]["message"]
+                content = msg.get("content")
             except Exception:
                 raise RuntimeError(u"返回格式不认识：%s" % (u"%s" % (data,))[:200])
+            if not content:
+                raise RuntimeError(u"模型返回空内容（可能只给了思考过程）")
             rt["reply"] = content
+            rt["reasoning"] = msg.get("reasoning_content") or u""
+            try:
+                u_ = data.get("usage") or {}
+                rt["usage"] = u_
+                rt["reasoning_tokens"] = ((u_.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
+            except Exception:
+                rt["usage"] = {}
+                rt["reasoning_tokens"] = 0
             rt["error"] = None
-            ar_log(u"请求成功 model=%s len=%d" % (cfg.get("model"), len(content or u"")))
+            ar_log(u"请求成功 model=%s effort=%s 思考tokens=%d len=%d ctx=%s" % (
+                cfg.get("model"), cfg.get("reasoning_effort"),
+                rt.get("reasoning_tokens") or 0, len(content or u""),
+                (u"是" if payload.get("thinking") else u"否")))
         except Exception as e:
             rt["reply"] = None
-            rt["error"] = u"%s" % (e,)
+            rt["error"] = ar_friendly_error(e)
             ar_log(u"请求失败: %r" % (e,))
         finally:
             rt["busy"] = False
@@ -416,6 +953,9 @@ init -20 python:
         rt["reply"] = None
         rt["error"] = None
         rt["raw"] = None
+        rt["reasoning"] = None
+        rt["usage"] = None
+        rt["reasoning_tokens"] = 0
         ar_push("player", user_text)
         try:
             t = threading.Thread(target=ar_worker, args=(cfg, user_text))
@@ -507,5 +1047,8 @@ init -20 python:
         ar_log(u"上下文已清空")
 
 init 10 python:
+    ar_migrate_cfg()
     ar_install_hook()
     ar_log(u"ARIADNE v%s 载入 (py %s)" % (ARIADNE_VERSION, u"%s" % (__import__("sys").version.split()[0],)))
+
+
