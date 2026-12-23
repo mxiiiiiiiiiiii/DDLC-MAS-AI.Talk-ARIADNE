@@ -115,6 +115,26 @@
 
 ## 一次对话长什么样
 
+整条链路是这样转的（点开看大图）：
+
+```mermaid
+flowchart LR
+    A["你在游戏里说一句话"] --> B["组装上下文<br/>人格 · 好感值 · 当前打扮 · 天气 · 记忆摘要"]
+    B --> C["OpenAI 兼容接口<br/>用你自己的 Key"]
+    C --> D{"回复里有标签吗"}
+    D -- "有" --> E["解析 emotion / affection"]
+    D -- "漏了" --> F["容错正则再抓一次<br/>还抓不到就只显示台词"]
+    E --> G["原生对话流输出台词<br/>按代号切立绘"]
+    E --> H["好感直写 persistent<br/>过三道闸"]
+    F --> G
+    G --> I["写入本地记忆"]
+    H --> I
+    I --> J{"超过字数预算"}
+    J -- "是" --> K["丢最老的历史 + 更新摘要"]
+    J -- "否" --> A
+    K --> A
+```
+
 你说一句，她回一句（原生台词，带表情）：
 
 ```text
@@ -202,6 +222,31 @@ ARIADNE 也仍然支持把「接口地址」指向 AstrBot 的 OpenAI 兼容端�
 3. **模型输出不可控。** 回复由第三方模型生成，可能出现不符合角色设定、事实错误或不合适的内容；项目只做格式与长度约束，无法保证内容质量。
 4. **会写你的存档。** 好感度通过 `persistent._mas_affection` 写入并立即落盘；天气跟随会改动游戏内天气与 `force_weather`。**第一次用之前建议备份** `%APPDATA%\RenPy\Monika After Story\` 下的 persistent 与存档；介意天气被固定就在面板里关掉「游戏内天气跟随现实」。
 5. **按现状提供。** 本项目以 MIT 协议「as-is」发布，不提供任何明示或暗示的担保，因使用本模组造成的存档损坏、数据丢失、时间损失，作者不承担责任。
+
+## 代码结构（谁调谁）
+
+```mermaid
+flowchart TB
+    subgraph UI["界面层"]
+        P["ariadne_panel.rpy<br/>面板：连接 / 语气与开关 / 状态"]
+        O["ariadne_overlay.rpy<br/>F8 与角标、面板开关、天气同步"]
+    end
+    subgraph CHAT["对话层"]
+        U["ariadne_ui.rpy<br/>原生对话流程、打字提示、话题入口"]
+    end
+    subgraph CORE["核心层"]
+        C["ariadne_core.rpy<br/>请求 · 解析 · 好感 · 记忆压缩 · 余额 · 天气"]
+    end
+    subgraph HOST["宿主 MAS"]
+        M["表情 / 好感 / 天气 / 服装 / 话题库"]
+        S["ariadne_submod.rpy<br/>把自己登记到设置页"]
+    end
+    P --> O
+    O --> C
+    U --> C
+    C --> M
+    S --> M
+```
 
 ## 目录
 
