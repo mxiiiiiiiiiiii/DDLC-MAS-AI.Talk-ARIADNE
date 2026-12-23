@@ -8,10 +8,10 @@ init 5 python:
         ariadne_submod = store.mas_submod_utils.Submod(
             name="Ariadne",
             author="Muxi1111",
-            version="0.8.3",
+            version="1.0.0",
             coauthors=[],
             description=u"用你自己的 API（DeepSeek / OpenAI / Ollama 等）在 MAS 里和莫妮卡聊天：原生对话、表情联动、好感联动、本地记忆与上下文压缩。",
         )
-        ar_log(u"已向 MAS 注册子模组 Ariadne v0.8.1")
+        ar_log(u"已向 MAS 注册子模组 Ariadne v%s" % (ARIADNE_VERSION,))
     except Exception as e:
         ar_log(u"子模组注册失败: %r" % (e,))
