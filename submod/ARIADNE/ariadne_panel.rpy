@@ -161,6 +161,17 @@ screen ariadne_panel():
                                         null height 2
                                         text (ar_t(u"模型说明：", u"About this model: ") + ar_model_note(ar_f_model)) size 13 color AR_C_MUTE xmaximum 620
 
+                                        null height 2
+                                        hbox:
+                                            spacing 10
+                                            text ar_t(u"备用模型", u"Fallback") size 13 color AR_C_MUTE yalign 0.5
+                                            text ar_t(u"主模型失败时自动换它再说一次", u"used automatically when the primary fails") size 11 color AR_C_MUTE yalign 0.5
+                                            textbutton ar_t(u"不用", u"None") action Function(ar_p_pick_fallback, u"") text_size 12 text_color (u"#FFFFFF" if not ar_f_fb else AR_C_PINK_D) background (Frame(ar_ui("tab_on.png"), 7, 7) if not ar_f_fb else Frame(ar_ui("ghost.png"), 6, 6)) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 9 ypadding 2
+                                        hbox:
+                                            spacing 5
+                                            for m in ar_model_choices(ar_f_base, ar_f_fb):
+                                                textbutton m action Function(ar_p_pick_fallback, m) text_size 13 text_color (u"#FFFFFF" if ar_f_fb == m else AR_C_INK) background (Frame(ar_ui("tab_on.png"), 7, 7) if ar_f_fb == m else Frame(ar_ui("ghost.png"), 6, 6)) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 8 ypadding 2
+
                                 frame:
                                     background Frame(ar_ui("card.png"), 5, 5)
                                     xsize 660
@@ -315,6 +326,20 @@ screen ariadne_panel():
                                             for item in [160, 260, 400]:
                                                 textbutton ar_t(u"%d 字" % item, u"%d chars" % item) action Function(ar_p_set, "max_reply_chars", item) text_size 14 text_color (u"#FFFFFF" if _c.get("max_reply_chars") == item else AR_C_PINK_D) background (Frame(ar_ui("tab_on.png"), 7, 7) if _c.get("max_reply_chars") == item else Frame(ar_ui("ghost.png"), 6, 6)) xpadding 14 ypadding 4
 
+                                frame:
+                                    background Frame(ar_ui("card.png"), 5, 5)
+                                    xsize 660
+                                    xpadding 16
+                                    ypadding 12
+                                    vbox:
+                                        spacing 6
+                                        text ar_t(u"她说话的语言", u"Her reply language") size 13 color AR_C_MUTE
+                                        hbox:
+                                            spacing 7
+                                            for _rl in ((u"ui", ar_t(u"跟随界面", u"Follow UI")), (u"zh", u"中文"), (u"en", u"English")):
+                                                textbutton _rl[1] action Function(ar_p_set, "reply_language", _rl[0]) text_size 14 text_color (u"#FFFFFF" if _c.get("reply_language", u"ui") == _rl[0] else AR_C_PINK_D) background (Frame(ar_ui("tab_on.png"), 7, 7) if _c.get("reply_language", u"ui") == _rl[0] else Frame(ar_ui("ghost.png"), 6, 6)) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 14 ypadding 4
+                                        text ar_t(u"面板中文、让她回英文也行。表情和好感度规则跟语言无关。", u"Chinese panel, English replies - that works too. Expressions and affection ignore language.") size 11 color AR_C_MUTE xmaximum 620
+
                                 hbox:
                                     spacing 8
                                     textbutton ar_t(u"清空上下文", u"Clear context") action Function(ar_clear_context) text_size 14 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 16 ypadding 5
@@ -392,6 +417,21 @@ screen ariadne_panel():
                                             text (ar_bal.get("text_en") if (ar_lang_cached() == u"en" and ar_bal.get("text_en")) else ar_bal.get("text")) size 15 color (u"#C9457A" if ar_bal.get("low") else AR_C_INK) xmaximum 620
                                         else:
                                             text ar_t(u"点刷新查一下这个 Key 还剩多少", u"Hit refresh to check what's left on this key") size 13 color AR_C_MUTE
+
+                                frame:
+                                    background Frame(ar_ui("card.png"), 5, 5)
+                                    xsize 660
+                                    xpadding 16
+                                    ypadding 11
+                                    vbox:
+                                        spacing 4
+                                        text ar_t(u"本次用量", u"Usage this session") size 13 color AR_C_MUTE
+                                        text ar_usage_line() size 14 color AR_C_INK xmaximum 620
+                                        hbox:
+                                            spacing 10
+                                            textbutton ar_t(u"清零", u"Reset") action Function(ar_usage_reset) text_size 12 text_color AR_C_PINK_D background Frame(ar_ui("ghost.png"), 6, 6) hover_background Frame(ar_ui("ghost_hover.png"), 6, 6) xpadding 9 ypadding 2
+                                            if ar_rt.get("used_fallback"):
+                                                text ar_t(u"上一次回复是备用模型接的", u"Last reply came from the fallback model") size 11 color AR_C_PINK_D yalign 0.5
 
                                 frame:
                                     background Frame(ar_ui("card.png"), 5, 5)
