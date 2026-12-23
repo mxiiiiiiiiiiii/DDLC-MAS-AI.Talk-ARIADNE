@@ -9,16 +9,18 @@ init -18 python:
     ar_f_base = u""
     ar_f_model = u""
     ar_f_key = u""
+    ar_f_city = u""
     ar_test_msg = u""
     ar_edit = None
 
     def ar_panel_load():
         """打开面板时把配置读进三个输入框变量"""
-        global ar_edit, ar_f_base, ar_f_model, ar_f_key, ar_test_msg
+        global ar_edit, ar_f_base, ar_f_model, ar_f_key, ar_f_city, ar_test_msg
         ar_edit = ar_cfg()
         ar_f_base = ar_edit.get("api_base") or u""
         ar_f_model = ar_edit.get("model") or u""
         ar_f_key = ar_edit.get("api_key") or u""
+        ar_f_city = ar_edit.get("weather_city") or u""
         ar_test_msg = u""
         ar_log(u"面板打开: key_len=%d base=%s model=%s" % (len(ar_f_key), ar_f_base, ar_f_model))
 
@@ -37,6 +39,8 @@ init -18 python:
         renpy.restart_interaction()
         if not ar_bal.get("text"):
             ar_balance_refresh()
+        # 已保存城市的话，顺手补一次天气（30 分钟内不会重复请求）
+        ar_weather_fetch()
 
     def ar_p_apply():
         """把三个输入框写回配置文件"""
@@ -82,6 +86,42 @@ init -18 python:
         ar_cfg_save(ar_edit)
         ar_log(u"面板设置 %s = %r" % (key, value))
         renpy.restart_interaction()
+
+    def ar_p_weather_refresh():
+        """存下城市并立刻去查一次真实天气"""
+        global ar_test_msg
+        city = (ar_f_city or u"").strip()
+        ar_p_set(u"weather_city", city)
+        if not city:
+            ar_test_msg = u"先填个城市名，比如 日照。"
+            renpy.restart_interaction()
+            return
+        if ar_weather_fetch(city, True):
+            ar_test_msg = u"正在查 %s 的天气……" % (city,)
+        else:
+            ar_test_msg = u"上一次查询还没回来。"
+        renpy.restart_interaction()
+
+    ar_w_last_busy = [False]
+
+    def ar_p_city_from_clipboard():
+        """中文打不进去时，把城市名复制后可一键读进来"""
+        global ar_f_city, ar_test_msg
+        t = (ar_clipboard() or u"").strip()
+        if t and len(t) <= 30:
+            ar_f_city = t
+            ar_p_weather_refresh()
+        else:
+            ar_test_msg = u"剪贴板里没有可用的城市名。"
+            renpy.restart_interaction()
+
+    def ar_weather_poll():
+        """天气线程结束的那一刻刷新一次面板文字"""
+        b = bool(ar_weather.get("busy"))
+        if b != ar_w_last_busy[0]:
+            ar_w_last_busy[0] = b
+            if not b:
+                renpy.restart_interaction()
 
     def ar_p_test():
         """在面板里测连接，结果显示在面板上，不打断她的对话"""
