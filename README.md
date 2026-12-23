@@ -1,15 +1,15 @@
+<p align="right"><a href="#english">English</a> · <a href="#中文">中文</a></p>
+
+<a id="english"></a>
+
+# ARIADNE · an AI chat submod for Monika After Story
+
 <p align="center">
 <img alt="release" src="https://img.shields.io/badge/release-v1.0.2-0f6b3f">
 <img alt="license" src="https://img.shields.io/badge/License-MIT-5a9e28">
 <img alt="MAS" src="https://img.shields.io/badge/MAS-0.12.x-E8608F">
 <img alt="Ren'Py" src="https://img.shields.io/badge/Ren%27Py-6.99-E07A2F">
 </p>
-
-<p align="right"><a href="#english">English</a> · <a href="#中文">中文</a></p>
-
-<a id="english"></a>
-
-# ARIADNE · an AI chat submod for Monika After Story
 
 **The brain goes straight into the game. No second program.**
 
