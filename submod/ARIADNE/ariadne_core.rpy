@@ -670,6 +670,31 @@ init -20 python:
         ar_mem_save()
         ar_log(u"本地记忆已清空（含摘要）")
 
+    def ar_mem_del(idx):
+        """删掉一条记忆。idx 是 items 里的原始下标（面板倒序显示，传的是原下标）"""
+        items = ar_mem_load()
+        try:
+            n = int(idx)
+        except Exception:
+            return False
+        if n < 0 or n >= len(items):
+            return False
+        gone = items.pop(n)
+        ar_mem_save()
+        ar_log(u"记忆条目已删除[%d]: %s" % (n, (gone.get("text") or u"")[:40]))
+        return True
+
+    def ar_mem_row(it):
+        """面板一行用：(时间, 说话人, 正文)"""
+        who = ar_t(u"他", u"Him") if it.get("src") == "player" else ar_t(u"她", u"Her")
+        t = (u"%s" % (it.get("t") or u"",)).strip()
+        if len(t) >= 16:
+            t = t[5:16]
+        body = (u"%s" % (it.get("text") or u"",)).replace(u"\n", u" ")
+        if len(body) > 100:
+            body = body[:100] + u"…"
+        return t, who, body
+
     def ar_recent_native(n=3):
         out = []
         for item in ar_ctx["lines"]:
