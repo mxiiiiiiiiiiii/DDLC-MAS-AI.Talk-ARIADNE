@@ -1,4 +1,4 @@
-ARIADNE · v1.0.2
+ARIADNE · v1.0.3
 把 AI 装进 Monika After Story 的子模组
 
 ————————————————————————————————
@@ -59,13 +59,15 @@ ARIADNE · v1.0.2
 五、包里有什么
 ————————————————————————————————
 game\Submods\ARIADNE\ariadne_core.rpy      接口请求、人格、表情、好感、记忆、压缩、余额、天气
+game\Submods\ARIADNE\ariadne_giftset.rpy   打扮面板用的礼物解锁名单
 game\Submods\ARIADNE\ariadne_overlay.rpy   面板逻辑、热键、天气同步
-game\Submods\ARIADNE\ariadne_panel.rpy     面板界面
+game\Submods\ARIADNE\ariadne_panel.rpy     面板界面（设置 + 打扮）
 game\Submods\ARIADNE\ariadne_submod.rpy    在 MAS 设置页登记本子模组
 game\Submods\ARIADNE\ariadne_ui.rpy        聊天流程、打字提示、话题入口
 game\Submods\ARIADNE\ui\                   面板素材与图标
 game\Submods\ARIADNE\cacert.pem            老引擎发 HTTPS 用的根证书
-README.md                                   完整说明（中英双语，英文在上）
+game\Submods\ARIADNE\README.md             完整说明（中英双语，英文在上）
+game\Submods\ARIADNE\安装说明.txt          本文
 
 ————————————————————————————————
 六、授权
