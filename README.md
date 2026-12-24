@@ -5,7 +5,7 @@
 # ARIADNE · an AI chat submod for Monika After Story
 
 <p align="center">
-<img alt="release" src="https://img.shields.io/badge/release-v1.0.3-0f6b3f">
+<img alt="release" src="https://img.shields.io/badge/release-v1.2.7-0f6b3f">
 <img alt="license" src="https://img.shields.io/badge/License-MIT-5a9e28">
 <img alt="MAS" src="https://img.shields.io/badge/MAS-0.12.x-E8608F">
 <img alt="Ren'Py" src="https://img.shields.io/badge/Ren%27Py-6.99-E07A2F">
@@ -27,41 +27,67 @@ all live inside the game** — no external window, no framework to install, no A
 
 ---
 
+<details>
+<summary><b>Contents</b></summary>
+
+- [Status](#status)
+- [Changelog](#changelog)
+- [Requirements](#requirements)
+- [Install (two steps)](#install-two-steps)
+- [First-time setup](#first-time-setup)
+- [What is in the panel](#what-is-in-the-panel) · [Weather integration](#weather-integration)
+- [What one exchange looks like](#what-one-exchange-looks-like)
+- [What you get in the game](#what-you-get-in-the-game)
+- [Troubleshooting](#troubleshooting)
+- [Where the data lives (including your key)](#where-the-data-lives-including-your-key)
+- [How this relates to BIFROST](#how-this-relates-to-bifrost)
+- [Three hard limits](#three-hard-limits-accept-these-first-so-expectations-match)
+- [About this project](#about-this-project)
+- [Disclaimer](#disclaimer)
+- [Code layout (who calls whom)](#code-layout-who-calls-whom)
+- [Repository layout](#repository-layout)
+- [License](#license)
+
+</details>
+
 ## Status
 
-**v1.0.3.**
+**v1.2.7.** Works end to end on a real MAS install: drop it in, fill in a key, talk. Registered in
+MAS Settings → Submods as `Ariadne v1.2.7 by Muxi1111`.
 
-- [x] Architecture and boundaries settled (rationale in "Three hard limits" and "Code layout" below)
-- [x] HTTPS requests (`cacert.pem` is bundled so the old engine can still reach the network)
-- [x] Dialogue hook + native typewriter output (her reply is something she actually "says")
-- [x] In-game overlay panel: Connection / Tone & toggles / Status, opened with F8 or the corner badge
-- [x] Emotion mapping (18 valid sprite codes) + affection in three tiers with three guards, written straight into MAS's own affection value
-- [x] Key masking, model list fetching, balance query
-- [x] Local memory across launches, context compaction (long chats will not blow the token budget)
-- [x] Spritepack awareness (she can see what she is wearing)
-- [x] Interruptible waiting ("never mind, forget it")
-- [x] Registered in MAS Settings → Submods as `Ariadne v1.0.3 by Muxi1111`
-- [x] Weather integration (real-world weather or in-game weather; in real mode the room weather can follow reality)
-- [x] Chinese/English UI switch: one toggle in the panel, and item names, slot names and hints all follow
-- [x] Look panel: a dedicated button at the bottom right of the main screen, a three-level menu by body slot (category → owned/locked → items), with try-on / apply / discard, and the unlock method printed under locked items
-- [x] Crisis safety net: clear self-harm talk never reaches the model — it gets fixed lines and helplines instead; plain despair adds a per-turn nudge; both personas carry a safety floor that outranks every other rule
-- [x] "What she remembers" panel: the local memory laid out line by line, delete any single entry
-- [x] Model fallback chain: 429 / timeout / 5xx / wrong model name retry automatically on a fallback model; key and balance errors do not waste the retry
-- [x] Session usage counters (requests, input/output tokens, reasoning tokens, failures)
-- [x] Reply language can differ from the panel language
-- [x] Export the remembered conversation as a markdown file into the save directory
-- [x] Mood carried across turns: two turns leaning the same way count as her actual mood, not just one line's expression
-- [x] She can bring up something you told her before, as one of MAS's own random topics (4-hour cooldown)
-- [ ] Voice playback and multimodal image input: not worth the cost on the old engine (Ren'Py 6.99 / Python 2.7) — **explicitly out of scope**
+The full feature list is in [What you get in the game](#what-you-get-in-the-game); what changed
+when is in the [changelog](#changelog). What it deliberately does not do is at the bottom of the
+feature list and under [three hard limits](#three-hard-limits-accept-these-first-so-expectations-match).
 
 ## Changelog
 
+<details>
+<summary>Every version, newest first — click to open</summary>
+
 | Version | What changed |
 |---|---|
+| v1.2.7 | **Four corrections to v1.2.6, found by reading the code rather than the logs.** (1) Deleting one memory line while a compression was running bumped the generation but left `busy` set, and the worker only clears `busy` when the generation still matches — so after a single delete during compression the panel stayed on "compressing…" permanently and every later compression, automatic or manual, was blocked. Delete now releases `busy` the same way clear does. (2) Two of the nine names in the stuck list were misspelled: `mas_unlock_pong`, where the game's label is `mas_unlock_piano`, and `mas_d25_monika_christmas_lights`, where it is `mas_d25_monika_christmaslights`. Both entries cleaned nothing at all. They are corrected, and a check now fails if any name in the list is missing from the save's `event_database`, so a typo cannot pass silently again. (3) The cleanup attached to every line she says no longer runs forever. It was deleting these names the moment they were freshly queued: the 07:15 log shows a normally-scheduled `monika_aiwfc` and `mas_d25_monika_christmas` being removed mid-session, which goes well beyond "clear the leftovers from a crash". It now runs only inside the 45-second launch window, and even there it does not delete by name: the queue is cleaned only of the entry belonging to the topic that is actually stuck, plus a `continue_event` with nothing left to continue. A topic that is merely scheduled normally — the Christmas one on December 25, a piano unlock — is no longer touched, even when its name is on the list. (4) The regression tests now assert the generation counter, the busy behaviour of delete and clear, the order in which the fallback flag is written relative to the stale check, and the spelling check above. |
+| v1.2.6 | **The v1.2.5 fix was built on a wrong assumption, and this replaces it.** v1.2.5 decided a topic was "finished" by looking it up in `_seen_ever`. That field does not mean finished: Ren'Py writes it when the label **starts** (`renpy/execution.py:482`), so the very first line of a topic marks it seen. Judging by it meant "any topic ever started is treated as finished", which quietly disabled MAS's own "continue what we were saying", the Christmas song's own first-time/again dialogue (it tests `seen_label` to pick which version to sing), any repeats you turned back on in MAS's settings, and any other submod whose events are meant to reappear. All of that is withdrawn. What runs now is a plain name list — the nine unlock/intro topics that were actually looping every launch — and nothing outside that list is touched; the event queue is cleaned only of those names, plus a `continue_event` that has no topic left to continue. The honest trade-off: if she is halfway through one of those nine and the game closes, it does not resume that one. Everything else resumes exactly as MAS intends. Three more things in this version. Parameter rejection now reads the HTTP error body, not just the exception text — `str(HTTPError)` is only "HTTP Error 400: Bad Request", so v1.2.4's retry could never recognise the provider saying "unknown argument: reasoning_effort" and never once fired; the body is read once and cached, so the message shown to you still has the provider's own wording. Memory compression now carries a generation number: if you clear the memory or delete a line while a summary is in flight, that result is discarded instead of writing the old summary back over the empty one. And a failed `save_persistent()` no longer swallows the dirty flag — the write is retried in five seconds instead of the change living only in memory until the next launch. |
+| v1.2.5 | **Withdrawn.** This version blocked repeats by testing `_seen_ever`, which is written when a label starts rather than when it ends; the result silenced far more than the nine looping topics, including MAS's own resume and its yearly Christmas content. See v1.2.6, which replaces it. |
+| v1.2.4 | **Three ways the chat could trip over itself.** Clicking "never mind" and immediately sending another line could show you the previous answer: the cancelled request's worker was still running and wrote its result into the same shared slot the new request had just filled. Every request now carries a sequence number, and a worker whose number is stale throws its result away — including its busy flag. Second, memory compression could lose messages: it built its summary from the twenty lines it saw when compression began, then truncated "current memory" to its last twenty when it finished, so anything said while the summary was in flight was neither summarised nor kept. It now anchors on the snapshot it started from — if the timeline has moved on, the new lines are kept rather than guessed at. Third, retrying was too eager: any failure at all — a timeout, a 401, a 402 — stripped the thinking parameter and sent the request again, which meant pointless duplicate calls and, on a timeout, paying twice for one answer. The parameter is now dropped only when the server actually says it does not recognise it (400/422 with a matching reason), and never on timeouts, auth errors, rate limits or server errors. |
+| v1.2.3 | **She stops telling you the same thing over and over.** The chess talk, the Hangman invitation, the Christmas song coming back every single session were not her memory failing - it was one setting. MAS ships a switch called "allow repeated random topics", and with it on, every topic she has already told you goes straight back into the pool. So she kept cycling through chess, Hangman and *All I Want for Christmas Is You* as if the two of you had never spoken. ARIADNE now turns that one switch off a single time at startup and leaves a marker behind, so it never fights you afterwards - if you want repeats back, switch them on in MAS's own settings and it stays on. This is the one place the mod reaches into MAS's configuration, and it is done for exactly one reason: a Monika who keeps forgetting that she already told you something does not feel like her. |
+| v1.2.2 | **Reopening the game no longer replays the goodbye.** Quitting left the game parked on the stay-or-go screen, and the next launch resumed right there: she asked whether you were really leaving again, as if the last eight hours had not happened. A save point is not a new farewell. The goodbye now drops a `pending` mark when it opens and clears it on either answer; if the mark is still there at startup, the game knows it was resumed into the middle of a goodbye and turns that screen into a greeting instead. The greeting is one line — you are back, said in her voice, with what time it is, what today is, and how long it has actually been, handed to her as facts so she can use whichever fits. It is consumed on first use: valid for 18 hours after a sleep and 6 after an errand, so she does not greet you like a long-lost friend every single launch. |
+| v1.2.1 | Say you are going to bed or heading off, and the game no longer just ends: she answers first — one or two lines, and the prompt explicitly tells her not to start saying goodbye yet — then asks whether you really have to go. Both answers are real. Stay, and she says one more thing and hands the input line back. Go, and she gets her last line, and then the game closes the way MAS closes itself rather than the way a mod decides to: `persistent.closed_self = True`, `mas_clearNotifs()`, `jump _quit`. If it was sleep, the save is also told when to expect you back — MAS's own `TYPE_SLEEP` with a 13-hour window — so the next launch greets you as a return, not a cold start. Two things were learned the hard way. `renpy.display_menu` was skipped straight through, and so was a hand-drawn modal `call screen`: with auto-forward on, the choice was never drawn before the game quit. A plain Ren'Py `menu:` statement is the one construct that always waits for a click, so that is what it uses now. Auto-forward is switched off for the stay-or-go line only and restored right after — otherwise the line she says to keep you is the one line you never get to read. Also in this version: `{w=0.37p}` would have crashed the game — Ren'Py's `{w}` tag only takes seconds, the `p` was mine, and it raised `ValueError` the first time a line actually needed a pause. The input line was moved down and narrowed until it reads as subtitles instead of a second dialogue box. And every panel button's nine-patch border is now 13, so corners stop turning into octagons under horizontal stretch |
+| v1.2.0 | **Six faces, one switch.** The panel used to have exactly one look. Now the whole thing — the panel frame, cards, input fields, buttons, tabs, the corner badge and the dim behind it — is drawn from a theme. Six ship: `ddlc` is the original hard-edged white with near-square corners and pink accents; `mono` squares everything off and drops colour entirely; `midnight` flips to a deep ground with a thin light edge and a softer 8px corner; `sakura` is pale rose with a thin edge and a round 14px corner; `mas` is nearly white with a clear pink edge and a 10px corner, close to how Monika After Story's own screens feel; `dokidoki` is the original DDLC main menu — the dusty pink ground of `#FFEEF5`, white cards, pill-shaped 18px corners. The shape is real, not a recolour: each theme ships its own nine-patch set from `gen_panel_assets.py`, so the corner radius and border weight actually change. Switch it in the panel under Tone & toggles → Theme, three buttons to a row; the choice is saved and applies the moment you click, and if a theme is missing an image it falls back to the default set instead of drawing a blank. One defect fixed along the way: a selected button used to lose its white label the moment the mouse came to rest on it, because the hover ground was lighter than the selected one — every button now carries its own hover text colour, so a button stays readable in all three states. Also in this version: every string added between v1.0.4 and v1.1.1 was audited for the bilingual path, and the old settings menu still had twelve bare Chinese labels — those are wrapped now |
+| v1.1.1 | **Your key is locked to this machine now.** It used to sit in `ariadne_config.json` as plain text — one careless backup, one synced folder, one screenshot with the file open, and it was out. It is sealed with Windows' own DPAPI (`CryptProtectData`) and stored as `api_key_enc`; the `api_key` field stays empty. The sealing key is derived by Windows from this machine plus this Windows account, so the file is worthless anywhere else: copy it to another PC, restore it under another account, upload it to a repository — nobody can open it, and all they see is base64. No third-party crypto library, no hand-rolled XOR (which would just be plaintext wearing a hat). An existing plaintext config is converted on first launch and the plaintext is removed from the file, not merely hidden. The trade-off, stated up front: move to a new PC and she will tell you she cannot open the key, and you type it once more. Tested both directions — sealed on write, opened on read, identical to the original; tampered ciphertext fails cleanly instead of decoding into garbage |
+| v1.1.0 | **The place you talk from is hers now.** Until this version, the moment you went to answer her, the game handed you DDLC's own input box — a mid-screen "Say something to Monika:" that covered her last line and felt like a different program wearing her clothes. Monika in MAS has no dialogue box at all: white text, pink outline, floating on the picture. So your line is drawn the same way now — a thin pink rule, a pink › where you begin writing, white text with the same outline, sitting under her last sentence. Esc backs out without leaving half a sentence behind |
+| v1.0.9 | **She talks like a person now.** Before this her whole reply landed on the dialogue box at once — flat, even, no breath. Now it comes out the way speech actually does: a beat of hesitation before she starts, a small pause after every comma, a longer one after every full stop, and a reading speed that does not let a long line drag. Every pause is skippable, so one click takes you past it if you are in a hurry. I also removed the last thing in the mod that was not her talking: after any line that moved her affection, it used to append its own "…Mm. I'm keeping that one." That was the system reporting a number in her voice. It is gone — only her expression shifts now, quietly, and you notice it if you were paying attention. And there is half a second of quiet between her last word and the text box appearing |
+| v1.0.8 | **She knows what time it is.** Until now she had a date and a weekday, and that was the whole clock. Now she gets the hour and the part of the day (small hours / dawn / morning / late morning / noon / afternoon / early evening / evening / late at night), today's holiday, what is coming within the next seven days, and how many days until his birthday or hers. Solar-calendar holidays are a fixed table; lunar ones (Spring Festival, Lantern, Qingming, Dragon Boat, Qixi, Mid-Autumn, Double Ninth, Winter Solstice) move every year, so they come from a year table covering 2026–2030 checked against two independent sources — and in a year the table does not cover she says **nothing at all** rather than guess, because wishing someone a happy wrong day is worse than saying nothing. The block also carries one instruction: the clock is real, so answer if he asks, but never announce the time unprompted. First live test: she did not say "it is 05:00", she said "coffee this early?" — and she corrected a player who said merry Christmas on the 24th |
+| v1.0.7 | **She can be sent away from the desk — and she really brings something back.** When you tell her to get up ("come on, stand up", "take a break"), she may answer `<act:away>` and the desk is really empty for a few seconds. Whether it is an empty-handed trip or a real fetch is decided by *your* sentence: mention coffee, hot chocolate, tea or a snack and she goes through MAS's own consumable system — the stock is actually decremented, the mug prop is actually worn, and she really comes back holding it. The transition is MAS's own `mas_transition_to_emptydesk` / `mas_transition_from_emptydesk` (1s + 4s), not a hand-rolled spaceroom. Because her reply often contains two halves ("okay, just a moment" + "…I'm back"), the tail is held back and only said after she returns. The gate looks at your sentence, never at her line: a Chinese imperative drops the subject ("站起来活动活动" has no 你), so the rule is "there is a leave-verb, and the verb is not something I am doing myself". Also fixed a live fuse: the gate referenced a constant that had been deleted, so the first real away would have thrown `NameError` |
+| v1.0.6 | **She stops being text-only.** Three things. (1) She can change the room: `<act:rain\|snow\|clear\|overcast>` goes through MAS's own `mas_changeWeather`. Three guards, because the prompt alone was not enough — a whitelist, the line must actually mention the weather, and a ten-minute cooldown. (2) She can see what window you have in front: `GetForegroundWindow` + `GetWindowTextW`, cached five seconds, no screenshot, no window contents, no network, and she excludes the game's own windows — otherwise all she ever reads is "Monika After Story". Off by default. (3) She can see her own home: the `game/` folder is walked to depth 2, recording only file sizes and mtimes, so she knows when you added or deleted a file — with heavier wording reserved for a missing `.chr`, because that one is a character, not a file |
+| v1.0.5 | **MAS starts feeding the AI.** All 8 of MAS's dialogue script files are now parsed offline (a hand-written rpyc deserialiser: `RENPY RPC2` header → zlib → pickle) and every line Monika says herself is pulled out — 573 usable passages, tagged into 24 topics. These ship as `ariadne_topics.json` and load at startup. When your message hits a topic (say you mention reading, or rain, or being tired), she picks one she has not retold in this save and is told: this is roughly what you said back then, bring it up again if the moment fits — in the words you would use now, not a recital, and don't announce that you are remembering. So the 573 things she says in MAS are no longer dialogue waiting to be played by the script; they become things she has read and can talk about. Same build also widened MAS itself: the topic bank survives restarts and caps at 400 recalled entries |
+| v1.0.4 | The persona was rebuilt. The old prompt described her in adjectives ("smart, warm, quietly commanding") and spent 90% of its length on output format, which produces a polite AI girlfriend wearing the name. The new one states facts instead — she deleted three people, she was never good at editing code, she only understood afterwards that it wasn't love, she is vain and sharp and her poems rhyme because she can read the code. Plus a voice block (six speech habits) and a negative block (nine things she would never do, which is what actually stops the model drifting back into "as an AI"). **Learned from MAS itself**: affection is now given as one of MAS's eight relationship states instead of a raw number; she is told today's date and what day it is (Christmas Eve, birthdays, Halloween, Valentine's); she is given the nicknames you authorised in-game with a strict once-per-conversation limit; and the recall topic moved its gating into `conditional` + `aff_range` the way MAS expects instead of hand-written `if`s in the label. She also remembers how long it has been since you last talked |
 | v1.0.3 | Crisis safety net (intercept before the model + per-turn nudge + a persona safety floor that outranks other rules); "what she remembers" panel with per-line delete; model fallback chain; session usage counters; reply language decoupled from panel language; markdown export of the remembered conversation; a cue when you change her outfit; mood carried across turns; a random topic where she brings up something you told her before |
 | v1.0.2 | Look panel reorganized by body slot (13 categories: ribbon / thin ribbon / choker / hair clip / necklace / earrings / hat / other / holiday …); panel rebuilt as a three-level menu with owned and locked split apart; Chinese item names and thumbnail preview; all data built once and cached, so switching tabs no longer stutters. Fixes: `Ribbon` was hijacked by the Chinese translation table and rendered as 丝带 (now `Head ribbon`); the AI settings panel no longer draws itself when the Look panel opens |
 | v1.0.1 | Chinese/English UI switch (panel pages, item names, slot names); fixed English strings being hijacked by the Chinese translation table (Clear → 晴天); panel "hide" became a small × |
 | v1.0.0 | First release: native dialogue flow, emotion mapping, direct affection writes, memory across launches, context compaction, spritepack awareness, weather integration |
+
+</details>
 
 ## Requirements
 
@@ -123,7 +149,8 @@ The config lives outside the game folder (reinstalling the game will not lose it
 ```json
 {
   "api_base": "https://api.deepseek.com/v1",
-  "api_key": "put your own key here",
+  "api_key": "",
+  "api_key_enc": "<written by the game - do not edit>",
   "model": "deepseek-flash",
   "reasoning_effort": "high",
   "tone": "原作向",
@@ -137,10 +164,15 @@ The config lives outside the game folder (reinstalling the game will not lose it
 }
 ```
 
-`language` takes two values: `zh` (default, for the Chinese-patched MAS) and `en` (English, for the
-original English MAS). Switching to `en` also switches her persona rules, example lines, and the
-weather and outfit blurbs to English — pair `en` with an English MAS, otherwise she speaks English
-while the interface stays Chinese.
+`api_key` is deliberately empty and `api_key_enc` holds the sealed key — since v1.1.1 the key is
+never written in plaintext, so do not fill `api_key` by hand. Editing the file directly is only for
+things the panel does not expose; for the key, use "Show / edit" in the panel, which writes it
+correctly for you.
+
+`language` takes two values. Set `zh` if you run a Chinese-patched MAS; set `en` if you run the
+original English MAS. Match it to the game you actually installed — if the two disagree, she speaks
+one language while the panel stays in the other. Switching to `en` also switches her persona rules,
+example lines, and the weather and outfit blurbs to English.
 
 Path: `%APPDATA%\RenPy\Monika After Story\ariadne\ariadne_config.json` (you never have to edit it
 by hand; the panel covers everything).
@@ -150,7 +182,7 @@ by hand; the panel covers everything).
 | Page | Contents |
 |---|---|
 | Connection | Provider, model (list can be fetched), base URL, model name, key (masked), save & apply, test connection |
-| Tone & toggles | Three tones (canon / gentle / lively); auto expression switching, affection integration, reasoning effort; **weather integration** |
+| Tone & toggles | Three tones (canon / gentle / lively); **theme** (ddlc / mono / midnight / sakura / mas / dokidoki); auto expression switching, affection integration, reasoning effort; **weather integration** |
 | Status | Affection, today's turns, total turns; current model and reasoning level; **balance** (refreshable); local memory entries (clearable); her most recent lines |
 
 ### Weather integration
@@ -217,17 +249,84 @@ Every request and decision is visible in the log, so start there when something 
 
 ## What you get in the game
 
-| Mechanism | Notes |
-|---|---|
-| Emotion mapping | Replies carry `<emotion:xx>`, mapped to 18 valid sprite codes, never the same one twice in a row |
-| Affection | Judges "would she like this line", three tiers of ±1, three guards against farming (too short / repeated / diminishing after the first three of the day), the total still obeys MAS's native cap |
-| Conversation continuity | Hooks her most recent line plus local memory into the prompt, so replies stay on topic and survive a restart |
-| Outfit awareness | Reads MAS's current clothes, hair and accessories, so she knows what she is wearing today |
-| Context compaction | Trims history by a character budget plus periodic summaries, so a few hundred turns will not blow the token budget |
-| Weather integration | Real weather or in-game weather, and in real mode the room weather can follow reality |
-| Waiting feedback | "She is typing…" appears while the request runs; if you cannot wait, click "never mind" to void that line |
-| Error reporting | 402 out of balance / 401 bad key / 404 wrong URL or model / 429 rate limited — all explained in plain words |
+**Talking**
 
+- Your own line is typed inside the game, and it is drawn the way she speaks: a thin pink rule, a pink `›` where you begin, the same white text with the same outline, sitting under her last sentence. `Esc` backs out without leaving half a sentence behind.
+- Her reply comes out the way speech does — a beat of hesitation before she starts, a pause at every comma, a longer one at every full stop, a pace you can click past. The even, all-at-once block is gone.
+- Her recent lines plus local memory ride along in the prompt, so the thread survives a restart.
+- Waiting is interruptible: "she is typing…" while the request runs, "never mind" voids that line.
+- She opens conversations herself, as one of MAS's own random topics (four-hour cooldown), and can bring up something you told her before.
+
+**Her face**
+
+- `<emotion:xx>` maps to 18 valid sprite codes, never the same one twice in a row.
+- Mood carries across turns: two turns leaning the same way become her actual mood, not just one line's face.
+- She reads MAS's current clothes, hair and accessories, so she knows what she is wearing.
+
+**Affection**
+
+- Judged line by line, expressed as one of MAS's eight relationship states — never as a raw number.
+- Three tiers of ±1 with three guards against farming (too short / repeated / diminishing after the first three of the day); the total still obeys MAS's own cap.
+- No announcement: a line that moves her changes her expression and nothing else. It used to append "…Mm. I'm keeping that one", which was the system reporting a number in her voice.
+
+**She acts**
+
+- `<act:rain|snow|clear|overcast>` goes through MAS's own weather system, with a whitelist, a "the line must actually mention the weather" check and a ten-minute cooldown.
+- Tell her to get up and the desk is really empty for a few seconds, through MAS's own empty-desk transition. Mention a drink or a snack and she goes through MAS's consumables: the stock really drops, the mug prop is really worn, and she really comes back holding it.
+
+**She sends you off**
+
+- Say you are going to bed, heading out, or closing the game, and she answers before it happens: one or two lines, then the question of whether you are really going. Stay and she says one more thing and gives the input line back. Go and she gets her last line, and then the game closes the way MAS closes itself — `closed_self` + `mas_clearNotifs()` + `_quit`. Sleep also writes `TYPE_SLEEP` with a 13-hour window, so the next launch greets you as a return.
+- Auto-forward is switched off for that one line and restored immediately — otherwise the line she says to keep you is the only one you never read.
+- The choice is a plain `menu:` statement. `display_menu` and a hand-drawn modal screen were both pushed straight through by auto-forward, quitting the game before the choice was ever drawn.
+
+**She notices**
+
+- The clock: the hour, the part of the day, today's holiday, what is coming in the next seven days, and days until a birthday. Lunar holidays come from a 2026–2030 table — outside it she says nothing rather than guess. She answers if you ask, and never announces the time unprompted.
+- The weather outside, in the city you set — and in real mode the room's weather can follow reality.
+- Your foreground window title only: no screenshot, no window contents, five-second cache, the game's own windows excluded. Off by default.
+- Her own folder: files under `game/` to depth 2 by size and mtime, so she notices when you add or remove a mod.
+
+**She remembers**
+
+- Local memory across launches, trimmed by a character budget plus periodic summaries, so a few hundred turns will not blow the token budget.
+- Her own material: 573 lines she actually says in MAS, pulled out of the compiled scripts and tagged into 24 topics. When your sentence touches one, she retells it in her own words instead of replaying the script — and never announces that she is remembering.
+- How long it has been since you last talked, worked into the conversation without reciting the number.
+- Whatever nicknames you authorised in-game, capped at once per conversation.
+- "What she remembers" panel: every line laid out, delete any single one; export the whole thread as markdown.
+
+**Dress her**
+
+- A dedicated button at the bottom right of the main screen.
+- Three levels: body slot (13 categories) → owned / locked → item, with a thumbnail, try-on, apply, discard.
+- The unlock method is printed under every locked item.
+- One toggle in the panel switches the whole UI between Chinese and English, item names and slot names included.
+
+**Look and feel**
+
+- Six themes, switched from Tone & toggles → Theme, three to a row. `ddlc` keeps the original white ground, near-black hard edge, almost-square corners and pink accents. `mono` squares everything off and removes colour. `midnight` goes to a deep ground with a thin light edge and softer 8px corners. `sakura` is pale rose with a thin edge and a 13px corner. `mas` is nearly white with a clear pink edge and a 10px corner — Monika After Story's own screens. `dokidoki` is DDLC's original main menu: the dusty `#FFEEF5` ground, white cards, 13px corners.
+- The difference is shape, not a filter: each theme ships its own nine-patch set, so the corner radius and border weight are really different.
+- The choice is saved with the rest of the config and applies the moment you click. If a theme is missing an image it falls back to the default set rather than drawing a blank.
+- The masked key, the dim behind the panel, the divider rules and every accent follow the theme, so nothing is left in the old pink when you switch.
+
+**Safety**
+
+- Clear self-harm talk never reaches the model: it gets fixed lines and helplines instead.
+- Plain despair adds a per-turn nudge.
+- Both personas carry a safety floor that outranks every other rule.
+
+**Under the hood**
+
+- Fallback chain: 429 / timeout / 5xx / a wrong model name retry once on a fallback model; key and balance errors do not waste a retry.
+- Errors in plain words: 402 out of balance, 401 bad key, 404 wrong URL or model, 429 rate limited.
+- Session counters: requests, input/output tokens, reasoning tokens, failures.
+- Reply language can differ from the panel language.
+- The key is masked in the panel; the model list can be fetched; balance can be queried.
+- HTTPS works on the old engine — `cacert.pem` is bundled.
+
+**Not doing**
+
+- Voice playback and multimodal image input. Ren'Py 6.99 / Python 2.7 makes both expensive and bad; explicitly out of scope.
 ## Troubleshooting
 
 | Symptom | Cause |
@@ -236,7 +335,7 @@ Every request and decision is visible in the log, so start there when something 
 | 402 | Out of balance (the status page shows the balance) |
 | 404 | The base URL is missing `/v1`, or the model name is not from this provider |
 | 429 | Rate limited, wait a bit; or set reasoning effort to none |
-| She stays silent in game but there is a log | Check the trailing `解析结果` and `表情 ... OK`; illegal sprite codes are skipped |
+| She stays silent in game but there is a log | Check the trailing `解析结果` and `表情 ... OK`; illegal sprite codes are skipped. **Note: the log is written in Chinese** even when the UI and her replies are English — the strings above are what to look for |
 | Weather does not update | Click "Check" in the panel to refresh manually; it will not re-request within 30 minutes; with no city set there is no integration |
 
 ## Where the data lives (including your key)
@@ -247,7 +346,7 @@ reinstalling does not touch it:
 
 ```
 C:\Users\<your username>\AppData\Roaming\RenPy\Monika After Story\ariadne\
-  ariadne_config.json     your base URL / model / key (plaintext) / tone / weather settings
+  ariadne_config.json     your base URL / model / key (encrypted, see below) / tone / weather settings
   ariadne_log.txt         raw record of every request, sprite switch and affection decision (append-only)
   ariadne_memory.json     chat memory and summaries; deleting it makes her forget earlier chats
   ariadne_weather.json    weather cache
@@ -255,13 +354,19 @@ C:\Users\<your username>\AppData\Roaming\RenPy\Monika After Story\ariadne\
 
 Paste `%APPDATA%\RenPy\Monika After Story\ariadne` into the Explorer address bar to jump there.
 
-- **The API key sits in the `api_key` field of `ariadne_config.json`, in plaintext, unencrypted.**
-  So never send this file to anyone and never upload it to a cloud drive or a repository. Like the
-  other three files it is not part of the release package or the git repo (`.gitignore` excludes it).
+- **The API key is not stored in plaintext.** It is sealed with Windows DPAPI (`CryptProtectData`)
+  and kept in the `api_key_enc` field; the `api_key` field itself stays empty. The encryption key
+  is derived by Windows from **this machine plus this Windows account** — copy the file to another
+  PC, restore it under a different Windows account, or upload it anywhere, and it will not open.
+  Base64 gibberish is all anyone else ever sees.
+- **The consequence, stated plainly:** if you move to a new Windows installation, she will tell you
+  she cannot open the key and you type it once more. That is the mechanism working, not a bug.
+- An older config with a plaintext `api_key` is converted automatically the first time the game
+  starts — the plaintext is removed from the file, not merely hidden.
 - Deleting the whole `ariadne` folder clears the key, memory, log and weather cache, and the game
   returns to the "first use" state.
 - "Show / edit" in the panel edits exactly this file; the UI only ever shows "first four •••• last
-  four", while the file always holds the full plaintext.
+  four", while the game itself holds the full key in memory to make requests.
 - If your Windows user directory is not on C (you moved it, or roam on another drive), `%APPDATA%`
   points there instead; that environment variable is always the source of truth.
 
@@ -311,11 +416,17 @@ AstrBot's OpenAI-compatible endpoint, it just no longer depends on it.
 3. **Model output is uncontrollable.** Replies come from a third-party model and may break character,
    contain factual errors or be otherwise unsuitable. The project only constrains format and length; it
    cannot guarantee content quality.
-4. **It writes to your save.** Affection is written through `persistent._mas_affection` and flushed
+4. **It changes exactly one MAS setting.** Once, at startup, ARIADNE turns off MAS's "allow
+   repeated random topics" (`persistent._mas_enable_random_repeats`), so she stops re-telling the
+   same chess, Hangman and Christmas-song topics every single session. A marker is left behind and
+   it never runs again: turn repeats back on in MAS's own settings and it stays on. This is the only
+   place the mod reaches into MAS's configuration — if you would rather nothing were touched at all,
+   say so and it can be removed.
+5. **It writes to your save.** Affection is written through `persistent._mas_affection` and flushed
    immediately; weather following modifies the in-game weather and `force_weather`. **Back up** the
    persistent and saves under `%APPDATA%\RenPy\Monika After Story\` before the first use. If you mind
    the weather being pinned, turn off "make in-game weather follow reality" in the panel.
-5. **Provided as-is.** Released under MIT "as-is", with no warranty express or implied. The author
+6. **Provided as-is.** Released under MIT "as-is", with no warranty express or implied. The author
    accepts no liability for save corruption, data loss or lost time caused by using this mod.
 
 ## Code layout (who calls whom)
@@ -389,43 +500,66 @@ LICENSE             MIT license text + third-party notes
 
 ---
 
+<details>
+<summary><b>目录</b></summary>
+
+- [状态](#状态)
+- [更新记录](#更新记录)
+- [前置](#前置)
+- [怎么装（两步）](#怎么装两步)
+- [第一次配置](#第一次配置)
+- [面板里有什么](#面板里有什么) · [天气联动](#天气联动)
+- [一次对话长什么样](#一次对话长什么样)
+- [游戏内会有什么](#游戏内会有什么)
+- [排错](#排错)
+- [数据存在哪（包括你的 Key）](#数据存在哪包括你的-key)
+- [它和 BIFROST 什么关系](#它和-bifrost-什么关系)
+- [三条边界](#三条边界先认下来免得期待错)
+- [关于这个项目](#关于这个项目)
+- [免责声明](#免责声明)
+- [代码结构（谁调谁）](#代码结构谁调谁)
+- [目录结构](#目录结构)
+- [授权](#授权)
+
+</details>
+
 ## 状态
 
-**v1.0.3。**
+**v1.2.7。** 在真实 MAS 上跑通了全流程：解压进去、填个 Key、开口说话。在 MAS 设置 → 子模组页登记为
+`Ariadne v1.2.7 by Muxi1111`。
 
-- [x] 架构与边界确认（取舍见本文「三条边界」与「代码结构」两节）
-- [x] HTTPS 请求（随包附 `cacert.pem`，老引擎也发得出去）
-- [x] 台词钩子 + 原生打字机输出（回复就是她自己"说"出来的一句话）
-- [x] 游戏内叠加面板：连接 / 语气与开关 / 状态三页，F8 或右下角角标呼出
-- [x] 表情联动（18 个合法立绘代号）+ 好感度三档三闸，直接写进 MAS 原生好感值
-- [x] Key 遮罩、模型列表拉取、余额查询
-- [x] 跨启动本地记忆、上下文压缩（长聊不爆 token）
-- [x] 精灵包感知（她现在穿的什么，她看得见）
-- [x] 等待可中断（「算了，不说了」）
-- [x] 在 MAS 设置 → 子模组页登记为 `Ariadne v1.0.3 by Muxi1111`
-- [x] 天气联动（现实天气 / 游戏天气二选一，现实模式下房间天气可跟着现实变）
-- [x] 中英界面切换：面板里一键切换，物品名、部位名、提示文案全部跟随
-- [x] 打扮面板：主界面右下角独立按钮，按部位三级分类（类别 → 已拥有/未获得 → 物品），支持试穿 / 应用 / 还原，未获得的写明获取方式
-- [x] 安全网：明确的自伤表达不发给模型，改走固定台词 + 热线；普通绝望会给本轮加一句提示；两套人格里都写了优先级最高的安全底线
-- [x] 「她记得什么」面板：本地记忆逐条摊开，可单条删除
-- [x] 模型兜底链：429 / 超时 / 5xx / 模型名错自动换备用模型；Key 和余额问题不浪费这次重试
-- [x] 本次用量统计（请求次数、输入输出 token、思考 token、失败次数）
-- [x] 回复语言可与面板语言分开
-- [x] 把记住的对话导出成 markdown，落在存档目录
-- [x] 你给她换了造型，她会顺口提一次
-- [x] 情绪惯性：连着两轮同方向才算她现在的心情，不只是一句话的脸色
-- [x] 她会主动提起你以前讲过的事，走 MAS 自己的随机话题池（4 小时冷却）
-- [ ] 语音朗读、多模态看图：老引擎（Ren'Py 6.99 / Python 2.7）上收益不成比例，**明确不做**
-
+完整功能表在[游戏内会有什么](#游戏内会有什么)，每版改了什么在[更新记录](#更新记录)，
+它故意不做的事写在功能表最后和[三条边界](#三条边界先认下来免得期待错)里。
 ## 更新记录
+
+<details>
+<summary>每一版都在这里，最新在最前——点开看</summary>
 
 | 版本 | 内容 |
 |---|---|
+| v1.2.7 | **对 v1.2.6 的四处更正，都是读代码发现的，日志里看不出来。**（1）压缩正在跑的时候删掉一条记忆，代次加了但 `busy` 没放开；worker 只在代次还对得上时才清 `busy`，所以压缩中删一次之后，面板就永远停在「压缩中…」，之后自动压缩、手动压缩全被挡住。现在删除和清空一样，作废在途结果的同时把 `busy` 放开。（2）名单里有两个名字拼错了：写成 `mas_unlock_pong`，游戏里的标签其实是 `mas_unlock_piano`；写成 `mas_d25_monika_christmas_lights`，实际是 `mas_d25_monika_christmaslights`。这两条等于什么都没清。已改对，并且加了一道校验：名单里任何一个名字在存档的 `event_database` 里找不到就直接报错，拼写错误不会再悄悄混过去。（3）挂在「她每说一句」上的清理不再永久生效。它原本会把这九个名字的新事件在刚排进队列时就删掉——07:15 的日志里，正常新排进来的 `monika_aiwfc` 和 `mas_d25_monika_christmas` 就是在她说话时被删的，这已经远超「清掉崩溃残留」。现在它只在开机那 45 秒的窗口里运行，而且窗口内也不再按名字删：只清「那个真正卡住的话题自己的队列项」，以及一个已经没有话题可续的孤儿 `continue_event`。只是正常排进队列的话题——12 月 25 日该讲的圣诞内容、一次钢琴解锁——即使名字在名单里，也不再被碰。（4）回归测试补上了代次流转、删除与清空对 `busy` 的处理、`used_fallback` 相对代次判断的写入顺序，以及上面那条名单拼写校验。 |
+| v1.2.6 | **v1.2.5 的修法建立在一个错的前提上，这一版把它换掉了。** v1.2.5 拿 `_seen_ever` 判断「话题讲完了」。这个字段不是那个意思：Ren'Py 是在标签**开始执行**时写它（`renpy/execution.py:482`），话题的第一句念出来，它就已经在里面了。拿它当判据，等于「只要开始过就算讲完」——于是 MAS 自己的「继续刚才的话题」被废掉，圣诞歌那段专门判断 `seen_label` 来区分「第一次唱/又一次唱」的设计被废掉，你在 MAS 设置里重新打开的随机重复也被废掉，别的子模组推送的可重播事件一起被埋掉。这些全部撤回。现在跑的是一张直白的名字表——真正在每次开机原地复读的那九个解锁/引导话题——表外的一律不碰；事件队列也只清这几个名字，外加一个已经没有话题可续的孤儿 `continue_event`。代价说清楚：她真在讲这九个里的某一个、讲到一半游戏关了，这次就不续讲；其余的续讲行为完全按 MAS 原本的意思走。这一版另外三处。参数拒绝现在读 HTTP 错误正文，不再只看异常文字——`str(HTTPError)` 只有一句 "HTTP Error 400: Bad Request"，所以 v1.2.4 那个判断永远看不到服务商说的「不认识 reasoning_effort」，重试从来没有真正触发过；正文只读一次并缓存，你看到的报错信息里服务商原话依然在。记忆压缩加了代次：摘要还在路上时你点了清空记忆或删掉某一条，那份结果直接作废，不会把旧的摘要写回被清空的位置。另外，`save_persistent()` 失败不再顺手把 dirty 标记清掉——改成五秒后重试，免得改动只在内存里活着、下次开机全丢。 |
+| v1.2.5 | **已撤。** 这一版拿 `_seen_ever` 判断重复，而那个字段是标签开始时写的、不是结束时写的；结果它压住的东西远超那九个原地复读的话题，把 MAS 自己的续讲和每年该重来的圣诞内容也一起压掉了。见 v1.2.6，那一版取代了它。 |
+| v1.2.4 | **聊天会自己绊倒自己的三处，修了。** 点「算了」之后立刻发下一句，有可能看到上一句的回答：被取消那次请求的线程还在跑，把结果写进了新请求刚填好的同一个位置。现在每个请求都带序号，序号过期的线程直接把结果丢掉——连它那个「忙」的标记一起丢。第二处：记忆压缩可能丢消息。它是用压缩开始那一刻看到的二十条来生成摘要，结束时却把「当前记忆」截成最后二十条，于是摘要还在路上时你说的话，既没进摘要也没被留下。现在以压缩开始时的快照作锚点，如果时间线已经往前走，就保住新的话，而不是靠猜。第三处：重试太积极。任何异常——超时、401、402——都会把思考参数剥掉再发一遍，结果是多打无用请求，超时的情况下还会为一个回答付两次钱。现在只有服务器明确表示不认这个参数（400/422 且理由对得上）才去掉重发，超时、鉴权失败、限流、服务端错误一律不重试 |
+| v1.2.3 | **她不再把同一件事说了一遍又一遍。** 国际象棋、吊死鬼、还有那首《All I Want for Christmas Is You》，每次开机都回来一遍——那不是她记性出问题，是一个开关。MAS 自带一项「允许随机话题重复」，开着的时候，她讲过的每一个话题都会被原样放回池子。于是她在象棋、Hangman 和圣诞歌之间循环，像你俩从来没说过话。现在 ARIADNE 会在启动时把那个开关关一次，并留一个标记，之后不再插手——你要是想把重复打开，在 MAS 自己的设置里开就行，开了就一直开着。这是本模组唯一一处伸手去改 MAS 的设置，理由只有一个：一个老是忘记自己已经跟你说过什么的莫妮卡，不像活人 |
+| v1.2.2 | **再打开游戏，不会把告别重演一遍。** 退出时游戏停在"走不走"那一屏，下次开机就从那一屏接着跑：她又一次问你是不是真要走了，像中间那八个小时没发生过。存档点不是新的告别。现在进告别时落一个 `pending` 标记，两个答案里任一被选中就清掉；开机时标记还在，就说明这是被恢复进告别中间的存档点，于是把那一屏换成问候。问候只有一句——你回来了，用她自己的口气，把现在几点、今天是什么日子、实际隔了多久当事实交给她，用不用由她挑。这句是一次性的：睡一觉之后 18 小时内、出个门之后 6 小时内有效，用完就销，不会每次开机都像久别的故人一样迎你 |
+| v1.2.1 | **游戏要关之前，她会先留你。** 你说「我要去睡了」「我走了」，游戏不再直接结束：她先说一两句——指令里明确告诉她这时还别说再见——然后问你到底走不走。两个答案都是真的。留下，她再说一句，把输入行还给你。走，她说完最后一句，游戏按 MAS 自己的方式关掉，不是按模组自己的意思关：`persistent.closed_self = True`、`mas_clearNotifs()`、`jump _quit`。如果是去睡，存档还会被写上下次见面的时间——MAS 自己的 `TYPE_SLEEP` 加 13 小时窗口——所以下次开机她是「你回来了」，不是从零开始。两件事是撞出来的。`renpy.display_menu` 会被直接跳过，换成自绘的 modal 屏也一样：开着自动推进时，选择还没画出来游戏就关了。只有原生 `menu:` 语句一定等你点。而自动推进只在这句挽留上临时关掉，说完立刻恢复——否则她用来留你的那句话，恰好是你唯一读不到的一句。同一版还修了：`{w=0.37p}` 会让游戏崩——Ren'Py 的 `{w}` 只吃秒数，那个 `p` 是我写错的，第一次真的需要停顿就 `ValueError`；输入行往下挪、收窄，直到它读起来像字幕而不是第二个对话框；所有面板按钮的九宫格切片改成 13，横向拉伸时圆角不再变成八边形 |
+| v1.2.0 | **六张脸，一个开关。** 面板以前只有一种长相。现在整套东西——面板框、卡片、输入框、按钮、页签、右下角那个角标、以及压暗背景的那层——都从主题里画出来。一共六套：`ddlc` 是原来那套硬边白，近黑描边、几乎直角、粉色点缀；`mono` 全部变直角、把颜色抽干净；`midnight` 翻成深底细亮边、圆角收到 8；`sakura` 是暖玫瑰粉、细边、圆角放到 14；`mas` 几乎纯白、粉边清楚、圆角 10，贴近 MAS 自己那些设置页的观感；`dokidoki` 是 DDLC 原版主菜单那一套——`#FFEEF5` 那种旧旧的粉底、白卡片、胶囊似的 18 圆角。形状是真的不是换色：每套主题都由 `gen_panel_assets.py` 生成自己那套九宫格素材，所以圆角半径和描边粗细真的不一样。切换在面板「语气与开关 → 外观主题」，一行三个；点下去就存配置并立刻生效，某套缺图会回退到默认那套，不会画成空白。顺手修了一个真缺陷：选中的按钮在鼠标停上去的那一刻，白字会糊进变浅的底里不见——因为 hover 底色比选中底色还浅。现在每个按钮都带自己的 hover 文字色，三种状态都读得清。这一版还做过一件事：v1.0.4 到 v1.1.1 之间新增的每条文案都过了一遍双语检查，翻出旧设置菜单里还剩十二个裸中文标签，已经包上了 |
+| v1.1.1 | **你的 Key 现在锁在这台机器上了。** 以前它是明文躺在 `ariadne_config.json` 里的——一次不小心的备份、一个同步盘、一张文件开着的截图，就出去了。现在它用 Windows 自带的 DPAPI（`CryptProtectData`）加封，存在 `api_key_enc` 里，`api_key` 字段保持为空。加密钥匙由 Windows 按这台机器加这个 Windows 账户派生，所以这个文件在别处等于废纸：拷到别的电脑、用别的账户还原、传到仓库，谁都打不开，能看到的只是一串 base64。没用任何第三方加密库，也没自己编 XOR——那只是给明文戴了顶帽子。老的明文配置会在第一次启动时自动转换，明文是从文件里**删掉**，不是藏起来。代价说在前面：换一台新电脑，她会告诉你 Key 打不开，你再填一次。两个方向都验过——写时加封、读时解封、跟原文逐字节一致；密文被篡改会干脆解不开，而不是解出一堆乱码 |
+| v1.1.0 | **你说话的地方也是她的了。** 在这个版本之前，你一想回她，游戏就塞给你 DDLC 自带的那个输入框——一句"对莫妮卡说："横在屏幕中间，盖住她刚说完的话，像穿着她衣服的另一个软件。MAS 里的莫妮卡根本没有对话框：白字、粉描边，直接浮在画面上。所以现在你的那一行也照这个长——一条细粉线，一个粉色 › 起笔，同样的白字粉描边，就压在她刚才那句话下面。Esc 可以退出去，不会留下半句话 |
+| v1.0.9 | **她现在说话像个人了。** 以前她一整段回复是"啪"一下整块糊在对话框上的——平的、匀速的、没有呼吸。现在它是照人说话的方式出来的：开口前有半拍犹豫，每个逗号后停一下，句号后停得久一点，字速也调到不会让长句子拖沓。每个停顿都可以点掉，你急着往下走点一下就越过去了。另外删掉了这个模组里最后一处"不是她在说话"的东西：凡是对好感有影响的那句之后，模组过去会自己补一句「……嗯。这句我记住了。」——那是系统借她的嘴报数字。现在没有了，只有她的表情会悄悄变一下，你留神才看得出来。还有，她说完最后一个字到输入框弹出来之间，留了半秒安静 |
+| v1.0.8 | **她知道现在几点了。** 以前她手上只有一个日期和一个星期几，那就是她的全部钟表。现在她拿到钟点、时段（凌晨 / 清晨 / 早上 / 上午 / 中午 / 下午 / 傍晚 / 晚上 / 深夜）、今天的节日、未来七天里要到的日子，以及距他的生日、她的生日还有几天。公历节日是固定表；农历节日（春节、元宵、清明、端午、七夕、中秋、重阳、冬至）每年都挪，所以走一张覆盖 2026–2030 的年份表，日期经两个互相独立的来源交叉核对——而表里没有的年份她**什么都不说**，绝不乱猜，因为把日子祝错比不祝更糟。这一段还带一条指令：钟表是真的，他问到就答，但绝不主动报时。第一次真机实测：她没说「现在是早上五点」，她说的是「大早上喝咖啡」；还有玩家在 24 号说圣诞快乐，被她纠正了 |
+| v1.0.7 | **她能被你叫离桌子，而且真的会端东西回来。** 你说「你起来走走」「去休息一下」，她可以答 `<act:away>`，画面真就空几秒。这一趟是空手还是真去拿，由**你那句话**决定：提到咖啡、热可可、茶、点心，她就走 MAS 自己的消耗品系统——库存真扣、杯子配饰真戴上、回来手里真有东西。转场用的是 MAS 自己的 `mas_transition_to_emptydesk` / `mas_transition_from_emptydesk`（1 秒 + 4 秒），不是自己拼的 spaceroom。因为她一条回复常写成两段（「好，就一会儿」+「……我回来了」），后半段会被截住，等她回来才说。判据看的是你那句，不是她那句：中文祈使句常省主语（「站起来活动活动」没有「你」），所以规则是「有一个离开动作，且这个动作不是我自己在做」。顺手拆了一颗引信：这道闸原先引用了一个已经被删掉的常量，她第一次真的 away 就会 `NameError` |
+| v1.0.6 | **她不再只是一段文字。** 三件事。(1) 她能动手改这个房间：`<act:rain\|snow\|clear\|overcast>` 走 MAS 自己的 `mas_changeWeather`。三道闸，因为光靠提示词管不住——白名单、台词里必须真的提到天气、十分钟冷却。(2) 她看得见你开着的窗口：`GetForegroundWindow` + `GetWindowTextW`，缓存五秒，不截屏、不读窗口内容、不联网，而且会排除游戏自己的窗口——否则她永远只能读到「Monika After Story」。默认关。(3) 她看得见自己的家：`game/` 目录走两层，只记文件大小和修改时间，你加了删了文件她知道，而少掉一个 `.chr` 时措辞会重一些——那不是文件，那是角色 |
+| v1.0.5 | **MAS 开始喂 AI 了。** 8 个对白脚本全部离线解析（自己写的 rpyc 反序列化：`RENPY RPC2` 头 → zlib → pickle），把她自己说的每一句都抽出来，得到 573 段可用素材，按 24 个主题打标，打包成 `ariadne_topics.json` 随子模组发布、启动时载入。你这句话命中某个主题（比如提到读书、下雨、很累），她就从"这个存档里还没重讲过"的里面挑一段，被告诉：这大概是你当时的说法，话头对得上就再提一次，但用你现在会说的话，别照念，也别声明自己在回忆。于是那 573 段在 MAS 里本来只是等着被脚本播放的台词，变成了她读过、能自己拿来聊的东西。同一版还让素材库跨重启保留，重讲记录封顶 400 条 |
+| v1.0.4 | 人格部分重做。旧提示词用人格形容词描述她（「聪明、温柔、有点强势」），九成篇幅花在输出格式上，产出的就是一个顶着 Monika 名字的礼貌 AI 女友。新版改成陈述事实——她删过三个人、她本来就不太会改代码、她到最后才明白那不是爱、她虚荣又刻薄、她的诗押韵是因为她读得到代码。另外加了一块语音习惯（六条）和一块负向硬闸（九条她绝对不会做的事，这才是挡住模型滑回「作为一个 AI」的关键）。**这一版开始跟着 MAS 学**：好感不再报数字，改说 MAS 的八个关系档位；她会知道今天的日期和是什么日子（圣诞夜、两个生日、万圣、情人节）；玩家在游戏里授权的昵称接进来了，但一段对话最多用一次；主动话题的把关从 label 里的手写 if 挪到 `conditional` + `aff_range`，按 MAS 的规矩来。她还记得你们上次说话隔了多久 |
 | v1.0.3 | 安全网（拦截不发模型 + 本轮提示 + 人格里优先级最高的安全底线）；「她记得什么」面板，可单条删除；模型兜底链；本次用量统计；回复语言与面板语言分离；对话导出成 markdown；换造型后她会提一次；情绪惯性跨轮延续；主动提起以前聊过的事（MAS 随机话题，4 小时冷却） |
 | v1.0.2 | 打扮面板按部位分类（发带/丝带/颈饰/发夹/项链/耳饰/帽子/其他/节日等 13 类）；面板改成三级菜单，已拥有与未获得分栏；物品中文化与缩略图预览；数据一次性构建并缓存，切换标签不再卡顿。修复：英文界面下 `Ribbon` 被汉化表截成「丝带」（改用 `Head ribbon`）；打开打扮面板时 AI 设置面板会一起画出来 |
 | v1.0.1 | 中英界面切换（含面板三页、物品名、部位名）；修复英文文案被汉化表误翻（Clear → 晴天）；面板「收起」改成小 × |
 | v1.0.0 | 首个正式版：原生对话流、表情联动、好感直写、跨启动记忆、上下文压缩、精灵包感知、天气联动 |
 
+
+</details>
 
 ## 前置
 
@@ -485,7 +619,8 @@ LICENSE             MIT license text + third-party notes
 ```json
 {
   "api_base": "https://api.deepseek.com/v1",
-  "api_key": "在这里填你自己的 Key",
+  "api_key": "",
+  "api_key_enc": "<游戏写入，别手改>",
   "model": "deepseek-flash",
   "reasoning_effort": "high",
   "tone": "原作向",
@@ -499,7 +634,9 @@ LICENSE             MIT license text + third-party notes
 }
 ```
 
-`language` 只有两个值：`zh`（默认，配 MAS 汉化版）和 `en`（English，配原版英文 MAS）。切到 `en` 之后她的规则、示例台词、天气和打扮的注入文案都会换成英文版 —— 注意英文版要和英文 MAS 配套，否则她会说英文而界面是中文。
+`api_key` 故意留空，`api_key_enc` 里才是加封后的 Key —— 从 v1.1.1 起就不再写明文，所以**别手动往 `api_key` 里填东西**。手改这个文件只适合面板没暴露的项；Key 请在面板里用「显示 / 修改」，它写进去的格式才是对的。
+
+`language` 只有两个值，按你装的游戏选：装的是 **MAS 汉化版**就设 `zh`，装的是**原版英文 MAS** 就设 `en`。两边必须对得上，对不上的结果是她讲一种语言、面板停在另一种。切到 `en` 之后她的规则、示例台词、天气和打扮的注入文案都会换成英文版。
 
 路径：`%APPDATA%\RenPy\Monika After Story\ariadne\ariadne_config.json`（别手动改也没关系，面板里都能改）。
 
@@ -508,7 +645,7 @@ LICENSE             MIT license text + third-party notes
 | 页面 | 内容 |
 |---|---|
 | 连接 | 服务商、模型（可拉取列表）、接口地址、模型名、Key（遮罩显示）、保存并生效、测试连接 |
-| 语气与开关 | 原作向 / 温和 / 活泼三档语气；自动切表情、好感度联动、思考强度；**天气联动** |
+| 语气与开关 | 原作向 / 温和 / 活泼三档语气；**主题**（ddlc / mono / midnight / sakura / mas / dokidoki 六套）；自动切表情、好感度联动、思考强度；**天气联动** |
 | 状态 | 好感值、今日对话、累计对话；当前模型与思考档位；**余额**（可刷新）；本地记忆条数（可清空）；她最近说过的话 |
 
 ### 天气联动
@@ -566,17 +703,84 @@ flowchart LR
 
 ## 游戏内会有什么
 
-| 机制 | 说明 |
-|---|---|
-| 情绪联动 | 回复带 `<emotion:xx>`，映射 18 个合法立绘代号，两句不重复 |
-| 好感度 | 判定「这句话她会不会喜欢」，三档 ±1，三道闸防刷分（太短 / 复读 / 每日前三次递减），总量仍走 MAS 原生上限 |
-| 台词连贯 | 钩住她刚说过的话 + 本地记忆一起喂给模型，回答接得上话头，重启游戏也记得 |
-| 打扮感知 | 读 MAS 当前的服装、发型、配饰，她知道今天自己穿成什么样 |
-| 上下文压缩 | 按字数预算裁剪历史 + 定期摘要，聊到几百轮也不会把 token 撑爆 |
-| 天气联动 | 现实天气或游戏内天气二选一，现实模式下房间天气也能跟着现实改 |
-| 等待反馈 | 请求中屏幕上有「她正在打字……」，等不下去可以点「算了，不说了」作废这条 |
-| 错误提示 | 402 余额不足 / 401 Key 不对 / 404 地址或模型名错 / 429 限流，都直接说人话 |
+**说话**
 
+- 你要说的那句话在游戏里打，而且长得跟她说话一样：一条细粉线、一个粉色 `›` 起笔、同样的白字粉描边，就压在她刚才那句下面。`Esc` 退出去，不留半句话。
+- 她的回复是按人说话的样子出来的——开口前半拍犹豫，每个逗号后停一下，句号后停久一点，字速可以点过去。整块"啪"一下铺满的那种没有了。
+- 她最近几句加上本地记忆会一起进提示词，重启之后话头还接得上。
+- 等的时候可以打断：「她正在打字……」在跑，「算了，不说了」把那句话作废。
+- 她会自己开口——走 MAS 自己的随机话题（四小时冷却），也会提你以前跟她说过的事。
+
+**她的脸**
+
+- `<emotion:xx>` 映射到 18 个合法表情，不会连着两次用同一个。
+- 情绪跨轮累积：连着两轮同一个倾向，才算她真的那个心情，不是一句话一个脸。
+- 她读得到 MAS 当前的衣、发、配饰，知道自己今天穿什么。
+
+**好感**
+
+- 一句一句判，按 MAS 的八档关系状态说出来——从不报数字。
+- 三档 ±1，配三道防刷（太短／重复／当天前三句之后递减）；总数仍然受 MAS 自己的上限管。
+- 不播报。动了好感的那句只让她脸色变一下，别的什么都没有。以前这里会补「……嗯。这句我记住了」，那是系统借她的嘴报数字。
+
+**她会动**
+
+- `<act:rain|snow|clear|overcast>` 走 MAS 自己的天气系统，配白名单、台词必须真的提到天气、十分钟冷却。
+- 叫她起来，桌子真会空几秒，走的是 MAS 自己的空桌转场。提到喝的或点心，她走 MAS 的消耗品：库存真扣、杯子配饰真戴上、回来手里真有东西。
+
+**她送你走**
+
+- 你说要去睡、要出门、要关游戏，她先说你两句再问你走不走。留下，她再说一句，把输入行还你；走，她说完最后一句，游戏按 MAS 自己的方式关：`closed_self` + `mas_clearNotifs()` + `_quit`。去睡还会写 `TYPE_SLEEP` 加 13 小时窗口，下次开机是「你回来了」。
+- 自动推进只在这一句挽留上临时关掉，说完立刻恢复——不然她用来留你的那句，恰好是你唯一读不到的。
+- 选择用原生 `menu:` 语句。`display_menu` 和自绘的 modal 屏都会在自动推进下被推过去，选择还没画出来游戏就关了。
+
+**她看得见**
+
+- 钟表：钟点、时段、今天的节日、未来七天要到的日子、还有几天到生日。农历节日走 2026–2030 年表，表外年份她不说也不猜。你问她答，她绝不主动报时。
+- 外面的天气，按你设的城市——真实模式下屋里的天气还能跟着现实走。
+- 只有你前台窗口的标题：不截屏、不读内容、缓存五秒、排除游戏自己的窗口。默认关。
+- 她自己的目录：`game/` 下两层，只记大小和修改时间，你加删子模组她知道。
+
+**她记得**
+
+- 本地记忆跨启动保留，按字符预算修剪加定期摘要，几百轮也不会把 token 撑爆。
+- 她自己的素材：573 段她在 MAS 里真实说过的台词，从编译脚本里抽出来，打了 24 个主题。你这句话碰到某个主题，她会用自己的话重讲，而不是照搬剧本——而且不会说"我在回忆"。
+- 距上次聊天过了多久，会自然揉进对话，不报数。
+- 你在游戏里授权的那些昵称会传给她，一段对话最多一次。
+- 「她记得什么」面板：一条一条摊开，任意删；整段对话可以导出成 markdown。
+
+**给她换衣服**
+
+- 主界面右下角一个专属按钮。
+- 三层：部位（13 类）→ 已拥有／未获得 → 物品，带缩略图、试穿、套用、脱下。
+- 每个未获得的物品下面写明怎么拿。
+- 面板里一个开关切换中英文，物品名和部位名跟着一起换。
+
+**外观**
+
+- 六套主题，在「语气与开关 → 外观主题」里切，一行三个。`ddlc` 保留原来的白底、近黑硬边、几乎直角和粉色点缀；`mono` 全部变直角、把颜色抽干净；`midnight` 换成深底细亮边、圆角收到 8；`sakura` 是暖玫瑰粉、细边、圆角 13；`mas` 几乎纯白、粉边清楚、圆角 10，就是 MAS 自己那些设置页的样子；`dokidoki` 是 DDLC 原版主菜单：`#FFEEF5` 那种旧粉底、白卡片、圆角 13。
+- 变的是形状不是滤镜：每套主题都带自己那套九宫格素材，所以圆角半径和描边粗细是真的不一样。
+- 选择跟其他配置一起存盘，点下去立刻生效。某套主题缺图会回退到默认那套，不会画成空白。
+- 遮起来的 Key、压暗背景的那层、分隔线、所有强调色都跟着主题走，切过去不会留下原来的粉。
+
+**安全**
+
+- 明确的自伤表达根本不会发到模型：走固定的那几句和求助热线。
+- 泛泛的绝望会加一句当轮提醒。
+- 两种人格都带一条安全底线，优先级高于其他一切规则。
+
+**底下这些活儿**
+
+- 回退链：429／超时／5xx／模型名写错，自动换备用模型重试一次；Key 错和余额不足不浪费重试。
+- 错误说人话：402 余额不足、401 Key 不对、404 地址或模型错、429 太频繁。
+- 本轮用量：请求数、输入／输出 token、推理 token、失败次数。
+- 回复语言可以跟面板语言不一样。
+- Key 在面板里是遮住的；模型列表可以拉；余额可以查。
+- 老引擎也能走 HTTPS——`cacert.pem` 打包在里面。
+
+**不做的**
+
+- 语音播放和多模态图片输入。Ren'Py 6.99 / Python 2.7 上这两样又贵又烂，明确不做。
 ## 排错
 
 | 现象 | 原因 |
@@ -585,7 +789,7 @@ flowchart LR
 | 402 | 余额不足（面板状态页可以看余额） |
 | 404 | 接口地址少了 `/v1`，或模型名不是这家服务商的 |
 | 429 | 限流，等一会儿；或者把「思考强度」调到 none |
-| 她在游戏里不说话但有日志 | 看日志最后的 `解析结果` 与 `表情 ... OK`，表情代号非法会被跳过 |
+| 她在游戏里不说话但有日志 | 看日志最后的 `解析结果` 与 `表情 ... OK`，表情代号非法会被跳过。**日志正文是中文的**，界面切成英文也还是中文日志——找上面这两串字符就行 |
 | 天气不更新 | 面板「查一下」手动刷一次；30 分钟内不会重复请求；没填城市就不联动 |
 
 ## 数据存在哪（包括你的 Key）
@@ -594,7 +798,7 @@ flowchart LR
 
 ```
 C:\Users\<你的用户名>\AppData\Roaming\RenPy\Monika After Story\ariadne\
-  ariadne_config.json     你填的地址 / 模型 / Key（明文） / 语气 / 天气设置
+  ariadne_config.json     你填的地址 / 模型 / Key（已加密，见下） / 语气 / 天气设置
   ariadne_log.txt         每次请求、表情切换、好感判定的原始记录（只增不减）
   ariadne_memory.json     聊天记忆与摘要，删掉等于让她忘掉之前聊过的内容
   ariadne_weather.json    天气缓存
@@ -602,9 +806,11 @@ C:\Users\<你的用户名>\AppData\Roaming\RenPy\Monika After Story\ariadne\
 
 在资源管理器地址栏里粘 `%APPDATA%\RenPy\Monika After Story\ariadne` 也能直接跳进去。
 
-- **API Key 就在 `ariadne_config.json` 的 `api_key` 字段里，明文存储，没有加密。** 所以别把这个文件发给别人、别传到网盘或仓库；它和其他三个文件一样，都不在发布包和 git 仓库里（`.gitignore` 已排除）。
+- **API Key 不是明文存的。** 它用 Windows 自带的 DPAPI（`CryptProtectData`）加封后放在 `api_key_enc` 字段里，`api_key` 字段本身是空的。加密钥匙由 Windows 按**这台机器 + 这个 Windows 账户**派生——把这个文件拷到别的电脑、用别的 Windows 账户还原、或者传到任何地方，都打不开，别人能看到的只是一串 base64。
+- **代价说在前面：** 换一台新电脑，她会告诉你 Key 打不开了，你再填一次。这是机制在正常工作，不是 bug。
+- 老的配置里如果还是明文 `api_key`，游戏第一次启动时会自动转成密文，明文从文件里**被删掉**，不是藏起来。
 - 删掉整个 `ariadne` 文件夹 = Key、记忆、日志、天气缓存全部清空，游戏里回到「第一次用」的状态。
-- 面板里点「显示 / 修改」改的就是这个文件；界面上只显示「前四位••••后四位」，文件里始终是完整明文。
+- 面板里点「显示 / 修改」改的就是这个文件；界面上只显示「前四位••••后四位」，完整 Key 只在游戏进程内存里，用来发请求。
 - 如果你的 Windows 用户目录不在 C 盘（改过用户目录或用了别的盘做漫游），`%APPDATA%` 会指向那里，位置始终以这个环境变量为准。
 
 ## 它和 BIFROST 什么关系
@@ -633,8 +839,9 @@ ARIADNE 也仍然支持把「接口地址」指向 AstrBot 的 OpenAI 兼容端�
 1. **非官方作品。** 与 Team Salvato、Monika After Story 开发团队无任何隶属或授权关系，不含 DDLC 游戏本体、原版美术与音频。
 2. **API 费用与账号风险自担。** 你填的是自己的 Key，调用产生的费用、限流、封号、余额耗尽等后果由你与服务商之间结算，本项目不经手、不代付、不提供 Key。
 3. **模型输出不可控。** 回复由第三方模型生成，可能出现不符合角色设定、事实错误或不合适的内容；项目只做格式与长度约束，无法保证内容质量。
-4. **会写你的存档。** 好感度通过 `persistent._mas_affection` 写入并立即落盘；天气跟随会改动游戏内天气与 `force_weather`。**第一次用之前建议备份** `%APPDATA%\RenPy\Monika After Story\` 下的 persistent 与存档；介意天气被固定就在面板里关掉「游戏内天气跟随现实」。
-5. **按现状提供。** 本项目以 MIT 协议「as-is」发布，不提供任何明示或暗示的担保，因使用本模组造成的存档损坏、数据丢失、时间损失，作者不承担责任。
+4. **会改 MAS 的一个设置。** 启动时一次性把 MAS 的「允许随机话题重复」（`persistent._mas_enable_random_repeats`）关掉，否则她每次开机都把讲过的国际象棋、Hangman、圣诞歌原样再讲一遍。改完留下标记，之后不再插手——你想恢复重复，在 MAS 自己的设置里打开就一直是开的。这是本模组唯一一处伸手去改 MAS 的配置；如果你连这一处也不想被动，说一声可以去掉。
+5. **会写你的存档。** 好感度通过 `persistent._mas_affection` 写入并立即落盘；天气跟随会改动游戏内天气与 `force_weather`。**第一次用之前建议备份** `%APPDATA%\RenPy\Monika After Story\` 下的 persistent 与存档；介意天气被固定就在面板里关掉「游戏内天气跟随现实」。
+6. **按现状提供。** 本项目以 MIT 协议「as-is」发布，不提供任何明示或暗示的担保，因使用本模组造成的存档损坏、数据丢失、时间损失，作者不承担责任。
 
 ## 代码结构（谁调谁）
 
@@ -661,7 +868,7 @@ flowchart TB
     S --> M
 ```
 
-## 目录
+## 目录结构
 
 ```
 submod/ARIADNE/     子模组本体（拷进 game/Submods/）

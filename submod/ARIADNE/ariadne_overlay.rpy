@@ -104,6 +104,12 @@ init -18 python:
         ar_log(u"面板设置 %s = %r" % (key, value))
         renpy.restart_interaction()
 
+    def ar_p_set_theme(name):
+        """切外观：存进配置，再立刻套用（换素材 + 换色）"""
+        ar_p_set(u"theme", name)
+        ar_theme_apply(name)
+        renpy.restart_interaction()
+
     def ar_p_weather_refresh():
         """存下城市并立刻去查一次真实天气"""
         global ar_test_msg
@@ -154,7 +160,7 @@ init -18 python:
             renpy.restart_interaction()
             return
         ar_test_msg = ar_t(u"正在连……", u"Connecting…")
-        ar_start(u"（这是一次连接测试，请用一句话跟我打个招呼）", cfg)
+        ar_start(ar_t(u"（这是一次连接测试，请用一句话跟我打个招呼）", u"(This is only a connection test - just say hi in one short line)"), cfg)
         renpy.restart_interaction()
 
     def ar_p_poll():

@@ -1,4 +1,4 @@
-ARIADNE · v1.0.3
+ARIADNE · v1.2.7
 把 AI 装进 Monika After Story 的子模组
 
 ————————————————————————————————
@@ -41,13 +41,13 @@ ARIADNE · v1.0.3
 
 里面有四个文件：
 
-  ariadne_config.json     你填的接口地址 / 模型 / API Key（明文） / 语气 / 天气设置
+  ariadne_config.json     你填的接口地址 / 模型 / API Key（已加密） / 语气 / 天气设置
   ariadne_log.txt         每次请求、表情切换、好感判定的原始记录（只增不减）
   ariadne_memory.json     聊天记忆与摘要，删掉等于让她忘掉之前聊过的内容
   ariadne_weather.json    天气缓存，删掉下次会重新查
 
 注意：
-· API Key 就在 ariadne_config.json 的 api_key 字段里，明文存储、没有加密。
+· API Key 不是明文存的：用 Windows 自带的 DPAPI 加封在 api_key_enc 字段里，钥匙按「这台机器 + 这个 Windows 账户」派生。拷到别的电脑或别的账户就解不开，别人看到的只是一串乱码。换电脑后她会说打不开 Key，重填一次即可，这是正常的。
   别把这个文件发给别人，也别传到网盘或代码仓库。
 · 删掉整个 ariadne 文件夹 = Key、记忆、日志、天气缓存全部清空，回到第一次用的状态。
 · 面板里「显示 / 修改」改的就是这个文件；界面上只显示「前四位••••后四位」。
