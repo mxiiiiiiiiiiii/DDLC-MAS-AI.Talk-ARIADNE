@@ -1,4 +1,4 @@
-ARIADNE · v1.2.7
+ARIADNE · v1.2.8
 把 AI 装进 Monika After Story 的子模组
 
 ————————————————————————————————

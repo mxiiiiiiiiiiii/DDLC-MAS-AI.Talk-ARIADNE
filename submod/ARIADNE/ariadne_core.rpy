@@ -15,7 +15,7 @@ init -20 python:
     except ImportError:
         from urllib.request import Request as _ar_Request, urlopen as _ar_urlopen
 
-    ARIADNE_VERSION = "1.2.7"
+    ARIADNE_VERSION = "1.2.8"
     ARIADNE_DIR = os.path.join(config.basedir, "game", "Submods", "ARIADNE")
     # 配置和日志不放游戏目录：子模组升级/重装会整目录覆盖，放这儿会被连根拔掉
     ARIADNE_DATA = os.path.join(config.savedir, "ariadne")
@@ -4700,22 +4700,54 @@ init -20 python:
         ar_persist["dirty"] = False
         ar_log(u"persistent 已落盘")
 
+    # 「这个标签她最后一次讲完是哪天」，写在 persistent.ariadne_said 里。
+    # ar_purge_event_queue 靠它判断：解锁类只要有过记录就不再排；节日类只有记录是今天才不排。
+    # 判据不能是 _seen_ever——Ren'Py 在标签开始执行时就写它，不是讲完才写。
+    #
+    # 记账发生在话题**离开「正在讲」的那一刻**，不是一开始讲就记：
+    # 一开口就记，等于「她只哼了半句」也算今天唱过，同一天再排到就被当成重复拦掉，
+    # 于是圣诞话题会莫名其妙消失。崩溃时进程直接没了，内存里的「上一条」也一起没了，
+    # 所以半截被打断的不会被记成讲完——那些照旧按 MAS 的意思续讲。
+    def ar_note_said():
+        try:
+            _cur = getattr(persistent, "current_monikatopic", None)
+            _cur = u"%s" % (_cur,) if _cur else u""
+            _last = getattr(store, "_ar_said_last", u"")
+            if _last and _last != _cur and _last in ar_stuck_labels:
+                _d = getattr(persistent, "ariadne_said", None)
+                if not isinstance(_d, dict):
+                    _d = {}
+                _today = time.strftime("%Y-%m-%d")
+                if _d.get(_last) != _today:
+                    _d[_last] = _today
+                    persistent.ariadne_said = _d
+                    ar_persist_mark()
+                    ar_log(u"讲完记账：%s（%s）" % (_last, _today))
+            store._ar_said_last = _cur
+        except Exception:
+            pass
+
     def ar_purge_event_queue(tag=u""):
-        # 只清「已知会卡死」的那几个标签，外加没有话题可续的孤儿 continue_event。
+        # 判据是「有没有讲过」，不是「名字在不在名单里」，也不是 _seen_ever。
         #
-        # 为什么不用 _seen_ever 当判据：Ren'Py 是在**标签开始执行时**就写
-        # _seen_ever（renpy/execution.py:482），不是讲完时写。拿它判「讲完了」
-        # 会把「刚开始讲」也算成讲完，等于把 MAS 自己的「继续刚才的话题」、
-        # 每年该重来的节日话题（monika_aiwfc 专门判断 seen_label 来切换首见/再见台词）、
-        # 玩家自己重新打开的随机重复、以及其他子模组推送的可重播事件全部一起废掉。
-        # 判据：只清「那个卡死的当前话题自己的队列项」，外加没有话题可续的孤儿 continue_event。
-        # 为什么不是「名单内一律删」：名单里那几个名字也会以正常事件的身份排进队列
-        # （圣诞话题每年 12 月该讲、钢琴解锁该解锁一次），凭名字删等于把它们长期封掉——
-        # 12/25 开机时那条本该讲的 mas_d25_monika_christmas 就是这么被清掉的。
+        # 为什么不能用 _seen_ever：Ren'Py 在标签**开始执行**时就写它
+        # （renpy/execution.py:482），不是讲完才写。拿它判「讲完了」会把刚开始讲的也算进去，
+        # 顺手废掉 MAS 自己的续讲、节日首见/再见台词和别人的可重播事件。
+        #
+        # 为什么要分两类：
+        #   解锁/引导类（mas_unlock_*、mas_gender、mas_bookmarks_notifs_intro、
+        #   mas_affection_playernickname）本质是一次性提示，讲过一次就该永久消失；
+        #   它们反复回到队列只能说明上次没讲完，是残渣。
+        #   节日类（monika_aiwfc、mas_d25_*）每年该讲，但**同一天**不该重复；
+        #   12/25 第一次开机要让她讲，第二次开机就不要再唱一遍。
+        # 所以这里读 persistent.ariadne_said（标签 -> 最后一次讲的日期），由 ar_note_said 写入。
         try:
             _el = getattr(persistent, "event_list", None)
             if _el is None:
                 return
+            _said = getattr(persistent, "ariadne_said", None) or {}
+            _seen = getattr(persistent, "_seen_ever", None) or {}
+            _today = time.strftime("%Y-%m-%d")
             _cur = getattr(persistent, "current_monikatopic", None)
             _cur = u"%s" % (_cur,) if _cur else u""
             _stuck = _cur if _cur in ar_stuck_labels else u""
@@ -4744,8 +4776,19 @@ init -20 python:
                         # 当前话题没了、或当前话题正被判为卡死，continue_event 才是孤儿；
                         # 玩家真在讲别的话题时它还要接着驱动续讲，别动。
                         _kill = _nocur or bool(_stuck)
+                    elif _lab in ar_unlock_labels:
+                        # 一次性提示：她开过口就不再自动排。
+                        # 这里用 _seen_ever 是安全的——它不是拿来判「讲完了」，
+                        # 而是判「这条提示她已经遇到过」，而这条提示本来就只该出现一次。
+                        _kill = bool(_said.get(_lab) or _seen.get(_lab) or _cur == _lab
+                                     or (_from_hit and _lab == _stuck))
+                    elif _lab in ar_seasonal_labels:
+                        # 节日内容：同一天只讲一次。
+                        # 她正在讲这条时，队列里同名的那个副本也是多余的——删掉，
+                        # 否则她刚讲完，MAS 立刻把副本取走再讲一遍。
+                        _kill = (_said.get(_lab) == _today) or (_cur == _lab)
                     else:
-                        _kill = bool(_stuck) and _lab == _stuck
+                        _kill = False
                 if _kill:
                     try:
                         _names.append(u"%s" % (_lab,))
@@ -4768,40 +4811,99 @@ init -20 python:
         except Exception:
             pass
 
-    def ar_purge_throttled():
-        # say 钩子上的清理，只在开机窗口内工作。
-        #
-        # 之前它永久生效：这九个标签里只要有条目在队列里停留、而她期间说了任何一句话，
-        # 就会被删掉——那已经不是「清开机残渣」，而是把这九类话题长期封掉。
-        # 现在限定在 ar_boot_purge 那 45 秒里，而且窗口内也不按名字删，
-        # 只清「卡死话题自己那条 + 孤儿 continue_event」；窗口之后新排进来的正常事件一律照讲。
+    def ar_install_enqueue_guard():
+        # 事后清理追不上 MAS：「排进队列」和「取走开讲」常常在同一帧里完成。
+        # 14:19 的日志就是这样——我们说了一句，队列里只剩五条解锁话题，
+        # monika_aiwfc 早被取走开讲了，清理根本来不及。
+        # 所以在入队这一刻判：今天已经讲完的节日内容、她已经开过口的解锁提示，
+        # 连队列都不进，她也就没机会重讲。
         try:
-            if time.time() > ar_boot_purge.get("until", 0):
+            _cls = getattr(store, "MASEventList", None)
+            if _cls is None:
+                ar_log(u"入队拦截：没找到 MASEventList，跳过")
                 return
+            if getattr(_cls, "_ar_guard", False):
+                return
+
+            def _ar_drop(eli):
+                try:
+                    _lab = u"%s" % (getattr(eli, "evl", u""),)
+                except Exception:
+                    return False
+                if not _lab or _lab not in ar_stuck_labels:
+                    return False
+                _said = getattr(persistent, "ariadne_said", None) or {}
+                if _lab in ar_unlock_labels:
+                    _seen = getattr(persistent, "_seen_ever", None) or {}
+                    return bool(_said.get(_lab) or _seen.get(_lab))
+                _today = time.strftime("%Y-%m-%d")
+                if _said.get(_lab) == _today:
+                    return True
+                # 她正在讲这条、心跳也已经确认过（不是刚恢复的续讲）：
+                # 再排一份，她讲完就会被立刻取回来重讲。
+                _cur = getattr(persistent, "current_monikatopic", None)
+                _cur = u"%s" % (_cur,) if _cur else u""
+                return (_cur == _lab
+                        and getattr(store, "_ar_tick_cur", None) == _lab)
+
+            _op = _cls._push_eli
+            _oq = _cls._queue_eli
+
+            def _p(eli):
+                try:
+                    if _ar_drop(eli):
+                        ar_log(u"入队拦截：%s 已经讲过，不再入队" % (getattr(eli, "evl", u"?"),))
+                        return
+                except Exception:
+                    pass
+                return _op(eli)
+
+            def _q(eli):
+                try:
+                    if _ar_drop(eli):
+                        ar_log(u"入队拦截：%s 已经讲过，不再入队" % (getattr(eli, "evl", u"?"),))
+                        return
+                except Exception:
+                    pass
+                return _oq(eli)
+
+            _cls._push_eli = staticmethod(_p)
+            _cls._queue_eli = staticmethod(_q)
+            _cls._ar_guard = True
+            ar_log(u"入队拦截已挂上（讲过的解锁提示、当天的节日内容不再进队列）")
+        except Exception as e:
+            ar_log(u"入队拦截挂载失败: %r" % (e,))
+
+    def ar_purge_throttled():
+        # say 钩子上的清理。判据全在 ar_purge_event_queue 里（解锁类讲过一次就不再排、
+        # 节日类同一天不重复），所以这里不再靠「开机 45 秒」这种时间窗挡住，
+        # 也不会像 v1.2.5 那样按名字一刀切把她正常该讲的内容一起封掉。
+        try:
             now = time.time()
             if now - getattr(store, "_ar_purge_at", 0) < 3:
                 return
             store._ar_purge_at = now
+            ar_note_said()
             ar_persist_tick()
             if getattr(persistent, "event_list", None):
                 ar_purge_event_queue(u"say")
         except Exception:
             pass
 
-    # 开机头 45 秒的额外清扫。
-    # 为什么光靠 init 里清不够：MAS 的 restartEvent（游戏崩溃后的恢复逻辑）
-    # 是在 init 之后才跑的，它会把上次没讲完的话题重新 push 回队列，
-    # 而 init 那一刻队列还是空的，清了个寂寞；
-    # 等玩家说第一句话才清，她已经顺着队列开口讲象棋了。
-    # 所以启动后用定时回调每秒看一次，等到 restartEvent 把队列填好再清掉。
+    # 开机后一直跑的心跳：每秒记一次「她现在在讲哪个」，顺手清一次队列。
+    # 为什么光靠 init 里清不够：MAS 的 restartEvent（崩溃恢复）在 init 之后才把
+    # 上次没讲完的话题 push 回队列，init 那一刻队列还是空的，清了个寂寞；
+    # 而且读档本身也会把 persistent 换回存档里那份，init 时看到的是旧状态。
     ar_boot_purge = {"until": 0.0, "runs": 0}
 
     def ar_purge_periodic():
         try:
             ar_persist_tick()
-            if time.time() > ar_boot_purge.get("until", 0):
-                return
+            ar_note_said()
             ar_boot_purge["runs"] = ar_boot_purge.get("runs", 0) + 1
+            # 解锁类：她讲过就不要再续讲，能在半句上拦住（这类提示本来就该一次性）。
+            # 节日类不在这里拦，让她把这一遍讲完整。
+            ar_fix_stale_topic(u"tick", True)
             if getattr(persistent, "event_list", None):
                 ar_purge_event_queue(u"boot")
         except Exception:
@@ -4813,39 +4915,73 @@ init -20 python:
     # 而它们的 conditional 恒真，于是每次开机都被 restartEvent 接着讲一遍。
     # 代价说清楚：如果她真在讲这几个里的某一个、讲到一半被关掉，
     # 这次就不续讲了（下次按新话题重来）——比每次开机都重播同一段强。
-    ar_stuck_labels = (
+    # 解锁 / 引导类：本质是一次性提示，讲过一次就该永久消失。
+    # 它们会反复回到队列，只能说明上次没顺完，是残渣。
+    ar_unlock_labels = (
         u"mas_unlock_chess",
         u"mas_unlock_hangman",
         u"mas_unlock_piano",
         u"mas_gender",
         u"mas_affection_playernickname",
         u"mas_bookmarks_notifs_intro",
+    )
+    # 节日类：每年该讲，但同一天只讲一次。
+    # 不能用「讲过就永久封」，否则她会永远不过圣诞。
+    ar_seasonal_labels = (
         u"monika_aiwfc",
         u"mas_d25_monika_christmas",
         u"mas_d25_monika_christmaslights",
     )
+    ar_stuck_labels = ar_unlock_labels + ar_seasonal_labels
     # 名单里每个名字都必须能在 MAS 的 event_database 里找到——拼错一个，
     # 清理就会静默失效，而日志里看不出任何异常。
     # 用 _tools/verify_stuck_labels.py 对着存档核（曾经把 piano 写成 pong、
     # 把 christmaslights 写成 christmas_lights，两个都白写了）。
 
-    def ar_fix_stale_topic(tag=u""):
+    def ar_fix_stale_topic(tag=u"", unlock_only=False):
         # 清掉停在名单里那几个话题上的 current_monikatopic。
         # MAS 正常讲完会在 ch30_post_mid_loop_eval 里 clear_current()；
         # 讲到一半被关掉，current_monikatopic 和 _mas_curr_eli_data 就原样留着，
         # 下次开机 restartEvent() 看到它，就 push 回队列 + 一句 continue_event，
         # 于是象棋、吊死鬼、圣诞歌每次都从头再讲一遍。
         #
-        # 判据刻意不用 _seen_ever：Ren'Py 在标签**开始执行**时就写它
-        # （renpy/execution.py:482），拿它判「讲完了」会把刚开始讲的也算进去，
+        # 判据不用 _seen_ever 去判「讲完了」：Ren'Py 在标签**开始执行**时就写它
+        # （renpy/execution.py:482），拿它判完成会把刚开始讲的也算进去，
         # 顺手废掉 MAS 自己的续讲、节日重播和其他子模组的可重复事件。
+        # 唯一的例外是心跳里清「解锁/引导」这类一次性提示：那里用 _seen_ever 判的是
+        # 「这条提示她遇到过没有」，而不是「话题讲完没有」——这类提示本来就只该出现一次。
         try:
             _ev = getattr(persistent, "current_monikatopic", None)
             if not _ev:
                 return False
             _ev = u"%s" % (_ev,)
-            ar_log(u"当前话题检查[%s]: cur=%s" % (tag, _ev))
+            # 每秒心跳会反复看到同一个话题，只在换话题时打一行，免得日志刷屏
+            _quiet = (tag == u"tick" and getattr(store, "_ar_tick_cur", None) == _ev)
+            if not _quiet:
+                ar_log(u"当前话题检查[%s]: cur=%s" % (tag, _ev))
+            store._ar_tick_cur = _ev
             if _ev not in ar_stuck_labels:
+                return False
+            if unlock_only and _ev not in ar_unlock_labels:
+                # 心跳里只清「解锁/引导」这类一次性提示；
+                # 节日话题让她把这一遍讲完，别在半句上截断。
+                return False
+            # 只看「以前讲过没有」：第一次讲她本来就该从头讲，这里不能拦。
+            # 只有「她以前讲过、这次又从同一句开始」才算卡死复读。
+            _said = getattr(persistent, "ariadne_said", None) or {}
+            _today = time.strftime("%Y-%m-%d")
+            if unlock_only:
+                # 心跳：解锁类看「遇到过没有」就够（这类提示只该出现一次）。
+                _seen = getattr(persistent, "_seen_ever", None) or {}
+                if not (_said.get(_ev) or _seen.get(_ev)):
+                    ar_log(u"当前话题[%s]是第一次讲，放行：%s" % (tag, _ev))
+                    return False
+            elif _ev in ar_seasonal_labels:
+                # 节日类：只有「今天已经讲过」才算重复；往年记录不影响今天该讲。
+                if _said.get(_ev) != _today:
+                    return False
+            elif not _said.get(_ev):
+                ar_log(u"当前话题[%s]是第一次讲，放行：%s" % (tag, _ev))
                 return False
             persistent.current_monikatopic = None
             persistent._mas_curr_eli_data = None
@@ -4863,6 +4999,7 @@ init -20 python:
         # 读档完成后的第一件事：把存档里那份脏掉的半截话题状态清掉。
         # 这里必须早于 MAS 的 restartEvent()，否则它就又把象棋 push 回队列了。
         try:
+            ar_note_said()
             ar_fix_stale_topic(u"after_load")
             ar_purge_event_queue(u"after_load")
         except Exception:
@@ -4885,23 +5022,31 @@ init 10 python:
         except Exception:
             pass
 
+    # 一次性迁移那套已撤：不再往 ariadne_said 里预填东西。
+    # 解锁类的判据直接用「她开过口没有」（_seen_ever 只在这里用，且只用于这类一次性提示）。
+
     # 残留的「当前话题」——init 先扫一次只是兜底。
     # 注意：读档会把 persistent 换回存档里那份，所以 init 这次可能白清，
-    # 真正的清理由下面的读档后回调负责。两处都只清名单里的那几个标签。
+    # 真正的清理由每秒心跳和读档后回调负责。只清「以前讲过、这次又从头来」的。
     ar_fix_stale_topic(u"init")
 
     # 事件队列去重（见 ar_purge_event_queue）。
     ar_purge_event_queue(u"init")
 
-    # 开机头 45 秒每秒补扫一次（见 ar_purge_periodic 的注释）：
-    # restartEvent 在 init 之后才把崩溃前的话题 push 回来，这里等着它。
+    # 入队拦截：MAS 的「排进队列 → 取走开讲」常常同一帧完成，事后清理追不上。
+    ar_install_enqueue_guard()
+
+    # 每秒一次的心跳（见 ar_purge_periodic 的注释）：
+    # 记「她现在在讲哪个」，并按「讲过没有」清掉重复排队的残渣。
+    # 不再设 45 秒上限：判据本身是安全的（解锁类讲过一次才清、节日类只清当天重复），
+    # 限制时间窗反而会漏掉 45 秒之后才被 push 回来的条目。
     try:
-        ar_boot_purge["until"] = time.time() + 45.0
+        ar_boot_purge["until"] = 0.0
         if ar_purge_periodic not in config.periodic_callbacks:
             config.periodic_callbacks.append(ar_purge_periodic)
-        ar_log(u"开机清扫已挂上（45 秒内每秒检查事件队列）")
+        ar_log(u"话题心跳已挂上（每秒记一次当前话题，并清理重复排队的旧话题）")
     except Exception as e:
-        ar_log(u"开机清扫挂载失败: %r" % (e,))
+        ar_log(u"话题心跳挂载失败: %r" % (e,))
 
     # 读档之后再清一次：MAS 在 ch30_post_greeting_check 里调 restartEvent()，
     # 而读档发生在更早。after_load_callbacks 卡在「存档已经灌进 persistent、
