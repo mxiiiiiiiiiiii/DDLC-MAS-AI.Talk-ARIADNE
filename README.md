@@ -1,3 +1,12 @@
+> [!WARNING]
+> **本项目已停止更新 / This project is discontinued**
+>
+> ARIADNE 的最后一个版本是 **v1.2.8**（2026-12-25）。代码保留供参考与自用；不再新增功能，
+> Issue 与 Discussions 可能不再回复，也不保证再修 bug。
+>
+> The final release is **v1.2.8** (2026-12-25). The code stays up for reference and personal use.
+> No further features; issues and discussions may go unanswered, and bugs will not necessarily be fixed.
+
 <p align="right"><a href="#english">English</a> · <a href="#中文">中文</a></p>
 
 <a id="english"></a>
